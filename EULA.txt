@@ -1,0 +1,53 @@
+END-USER LICENSE AGREEMENT (EULA) FOR FIREWALL RULE REVIEW
+================================================================================
+IMPORTANT: PLEASE READ THE TERMS AND CONDITIONS OF THIS LICENSE AGREEMENT 
+CAREFULLY BEFORE INSTALLING, COPYING, OR USING FIREWALL RULE REVIEW.
+
+Copyright (c) 2026 Yash Nalawde. All rights reserved.
+Official Distribution Channel: https://github.com/LazyAutomatar/Firewall-Rule-Review
+================================================================================
+
+1. GRANT OF LICENSE (CLOSED SOURCE FREEWARE)
+Yash Nalawde ("Licensor") hereby grants you a personal,
+non-exclusive, non-transferable, royalty-free license to download, install, and 
+run the official binary releases of Firewall Rule Review ("Software") for 
+both commercial and personal use, including enterprise network security audits, 
+firewall policy reviews, compliance evaluations, and consulting engagements.
+
+2. RESTRICTIONS
+a. Proprietary & Closed Source: The Software is protected by copyright and 
+   intellectual property laws. The Software is licensed as compiled binary 
+   freeware. You shall not decompile, disassemble, reverse engineer, decrypt, 
+   or attempt to derive the source code of the Software or any portion thereof,
+   except to the extent permitted by mandatory applicable law.
+b. No Resale or White-Labeling: You may not sell, rent, lease, sub-license, or 
+   charge commercial fees for the distribution of the Software binary, installer, 
+   or documentation without prior written permission from the Licensor.
+c. Integrity & Notices: You may not modify, alter, or remove any copyright 
+   notices, branding, digital signatures, or proprietary markings from the 
+   Software, its setup packages, or its generated output files and reports.
+d. Unmodified Redistribution: Redistribution of the official, unmodified 
+   binary installers and zip packages is permitted provided that this EULA 
+   remains attached and full credit is attributed to the Licensor.
+
+3. READ-ONLY AUDITING ASSURANCE
+Firewall Rule Review is engineered strictly as an offline, non-invasive, 
+read-only audit and compliance utility. The Software analyzes exported policy 
+tables and offline configuration files. The Software does not connect to firewalls 
+to modify running policies, delete rules, or alter configuration state.
+
+4. DISCLAIMER OF WARRANTIES
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY 
+KIND, EITHER EXPRESS, IMPLIED, STATUTORY, OR OTHERWISE, INCLUDING, WITHOUT 
+LIMITATION, THE IMPLIED WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR 
+PURPOSE, AND NON-INFRINGEMENT. LICENSOR DOES NOT WARRANT THAT THE FUNCTIONS 
+CONTAINED IN THE SOFTWARE WILL MEET YOUR REQUIREMENTS OR THAT THE OPERATION OF 
+THE SOFTWARE WILL BE UNINTERRUPTED OR ERROR-FREE.
+
+5. LIMITATION OF LIABILITY
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL YASH 
+NALAWDE, HIS CONTRIBUTORS, OR AFFILIATES BE LIABLE FOR ANY SPECIAL, INCIDENTAL, 
+INDIRECT, OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING, WITHOUT LIMITATION, 
+DAMAGES FOR LOSS OF BUSINESS PROFITS, BUSINESS INTERRUPTION, LOSS OF DATA, OR 
+ANY OTHER PECUNIARY LOSS) ARISING OUT OF THE USE OF OR INABILITY TO USE THE 
+SOFTWARE, EVEN IF LICENSOR HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.

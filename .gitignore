@@ -15,3 +15,9 @@ TestResults/
 
 __pycache__/
 *.pyc
+
+# Release output (publish-all.ps1); only the update manifest is tracked
+dist/*
+!dist/update_manifest.json
+build/
+*.pdb

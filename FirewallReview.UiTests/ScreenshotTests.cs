@@ -1,0 +1,89 @@
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using FirewallReview.Desktop;
+using FirewallReview.Desktop.Services;
+using FirewallReview.Desktop.ViewModels;
+using Xunit;
+
+namespace FirewallReview.UiTests;
+
+/// <summary>
+/// Renders the README screenshots (main review, Settings, About) in Dark and Light themes.
+/// Opt-in: set FRR_CAPTURE_SCREENSHOTS=1 (and optionally FRR_SCREENSHOT_DIR) so normal test runs never touch tracked files.
+/// </summary>
+public class ScreenshotTests
+{
+    private static string? OutputDirectory()
+    {
+        if (Environment.GetEnvironmentVariable("FRR_CAPTURE_SCREENSHOTS") != "1")
+            return null;
+        var custom = Environment.GetEnvironmentVariable("FRR_SCREENSHOT_DIR");
+        var dir = !string.IsNullOrWhiteSpace(custom)
+            ? custom
+            : Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../assets/screenshots"));
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    [AvaloniaFact]
+    public async Task Capture_readme_screenshots_in_dark_and_light()
+    {
+        var dir = OutputDirectory();
+        if (dir is null)
+            return;
+
+        // Headless hosts have no OS accent colour; pin the Windows default accent so captures match a stock desktop.
+        foreach (var style in Avalonia.Application.Current!.Styles)
+            if (style is FluentAvalonia.Styling.FluentAvaloniaTheme fa)
+                fa.CustomAccentColor = Avalonia.Media.Color.Parse("#0078D4");
+
+        var state = new AppState();
+        var updater = new UpdateService();
+        var nav = new NavigationService();
+        var about = new AboutViewModel(updater);
+        var model = new MainViewModel(state, updater, nav, about) { Site = "Example DC edge" };
+        var settings = new SettingsViewModel(state, model);
+        var window = new MainWindow(model, state, nav, settings, about) { Width = 1380, Height = 860 };
+
+        try
+        {
+            window.Show();
+            await model.LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "palo.csv"));
+            about.ToggleChangelogCommand.Execute(null);
+
+            foreach (var (themeIndex, suffix) in new[] { (1, "dark"), (2, "light") })
+            {
+                state.SetTheme(themeIndex);
+                state.SetUiScale(5); // 100% so captures are comparable across hosts
+
+                Capture(window, "Tab:0", 1380, 860, Path.Combine(dir, $"policy-review-{suffix}.png"));
+                Capture(window, "Tab:1", 1380, 860, Path.Combine(dir, $"compliance-{suffix}.png"));
+                Capture(window, "Tab:3", 1380, 860, Path.Combine(dir, $"review-alerts-{suffix}.png"));
+                Capture(window, "Settings", 1380, 860, Path.Combine(dir, $"settings-{suffix}.png"));
+                Capture(window, "About", 1380, 1960, Path.Combine(dir, $"about-{suffix}.png"));
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static void Capture(MainWindow window, string tag, double width, double height, string path)
+    {
+        window.Width = width;
+        window.Height = height;
+        window.NavigateByTag(tag);
+        // Advance the headless render clock so navigation selection animations settle before capture.
+        for (int i = 0; i < 60; i++)
+        {
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+        }
+        var frame = window.CaptureRenderedFrame();
+        Assert.NotNull(frame);
+        frame!.Save(path);
+    }
+}

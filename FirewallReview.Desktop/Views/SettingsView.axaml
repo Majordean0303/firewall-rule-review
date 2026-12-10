@@ -1,0 +1,102 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:ui="using:FluentAvalonia.UI.Controls"
+             xmlns:vm="using:FirewallReview.Desktop.ViewModels"
+             mc:Ignorable="d" d:DesignWidth="1060" d:DesignHeight="820"
+             x:Class="FirewallReview.Desktop.Views.SettingsView"
+             x:DataType="vm:SettingsViewModel">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="24" MaxWidth="920" HorizontalAlignment="Left" Spacing="16">
+
+            <!-- Header -->
+            <StackPanel Spacing="4">
+                <TextBlock Text="Settings" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <TextBlock Text="Configure display theme, high-DPI interface scaling, and default policy import preferences."
+                           FontSize="13" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+            </StackPanel>
+
+            <!-- Row 1: Appearance & Scaling + Import Preferences -->
+            <Grid ColumnDefinitions="*,16,*">
+                <!-- Appearance & UI Scaling Card -->
+                <Border Grid.Column="0" Padding="20"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8">
+                    <StackPanel Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ui:SymbolIcon Symbol="DarkTheme" FontSize="17" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+                            <TextBlock Text="Appearance &amp; Display Density" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Application Theme" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Text="Synchronized with the title bar toggle and OS appearance." FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            <ComboBox SelectedIndex="{Binding SelectedThemeIndex}" HorizontalAlignment="Stretch" Margin="0,4,0,0"
+                                      AutomationProperties.Name="Application theme">
+                                <ComboBoxItem Content="Follow System Mode"/>
+                                <ComboBoxItem Content="Dark Mode (Default)"/>
+                                <ComboBoxItem Content="Light Mode"/>
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4" Margin="0,4,0,0">
+                            <TextBlock Text="Display Density &amp; UI Scaling" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding DetectedScalingSummary}" FontSize="12" Foreground="{DynamicResource AccentFillColorDefaultBrush}" TextWrapping="Wrap"/>
+                            <ComboBox SelectedIndex="{Binding SelectedUiScaleIndex}" HorizontalAlignment="Stretch" Margin="0,4,0,0"
+                                      AutomationProperties.Name="UI scaling">
+                                <ComboBoxItem Content="Auto (Adapts to Display DPI)"/>
+                                <ComboBoxItem Content="75% - Ultra Compact"/>
+                                <ComboBoxItem Content="80% - Very Compact"/>
+                                <ComboBoxItem Content="85% - Compact (Recommended for 150% DPI)"/>
+                                <ComboBoxItem Content="90% - Sleek"/>
+                                <ComboBoxItem Content="100% - Standard Native"/>
+                                <ComboBoxItem Content="110% - Comfortable Large"/>
+                                <ComboBoxItem Content="125% - High Accessibility"/>
+                            </ComboBox>
+                            <TextBlock Text="Tip: Use Ctrl +, Ctrl -, Ctrl 0 or the header zoom pill to adjust scaling on the fly."
+                                       FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Assessment & Evidence Preferences Card -->
+                <Border Grid.Column="2" Padding="20"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1" CornerRadius="8">
+                    <StackPanel Spacing="12">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ui:SymbolIcon Symbol="Setting" FontSize="17" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+                            <TextBlock Text="Import &amp; Assessment Defaults" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Default Site / Firewall Label" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBox Text="{Binding DefaultSite}" Watermark="e.g. DC-Core-FW" AutomationProperties.Name="Default site name"/>
+                        </StackPanel>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Default Import Vendor" FontSize="12" FontWeight="SemiBold"/>
+                            <ComboBox ItemsSource="{Binding VendorOptions}" SelectedIndex="{Binding DefaultVendorIndex}" HorizontalAlignment="Stretch"
+                                      AutomationProperties.Name="Default import vendor"/>
+                        </StackPanel>
+
+                        <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,4,0,0">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Offline Read-Only &amp; Secret Redaction" FontSize="12" FontWeight="SemiBold"/>
+                                <TextBlock Text="All configuration imports run strictly offline with zero device write access. Embedded secrets, password hashes, PSKs, and SNMP communities in captured comments or telemetry are automatically redacted before display or export."
+                                           FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

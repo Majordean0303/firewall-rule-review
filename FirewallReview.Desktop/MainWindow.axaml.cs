@@ -1,62 +1,252 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Styling;
+using Avalonia.VisualTree;
+using FirewallReview.Desktop.Services;
+using FirewallReview.Desktop.ViewModels;
+using FirewallReview.Desktop.Views;
+using FluentAvalonia.UI.Controls;
+
 namespace FirewallReview.Desktop;
 
 public partial class MainWindow : Window
 {
-    private readonly MainViewModel _model = new();
+    private readonly MainViewModel _model;
+    private readonly AppState _appState;
+    private readonly INavigationService _navigationService;
+    private readonly WorkbenchView _workbenchView;
+    private readonly SettingsView _settingsView;
+    private readonly AboutView _aboutView;
+    private bool _isSyncingNavigation;
+
     public MainWindow()
+        : this(CreateDefaultGraph())
+    {
+    }
+
+    private MainWindow((MainViewModel Model, AppState State, INavigationService Nav, SettingsViewModel Settings, AboutViewModel About) g)
+        : this(g.Model, g.State, g.Nav, g.Settings, g.About)
+    {
+    }
+
+    private static (MainViewModel, AppState, INavigationService, SettingsViewModel, AboutViewModel) CreateDefaultGraph()
+    {
+        var state = new AppState();
+        var updater = new UpdateService();
+        var nav = new NavigationService();
+        var about = new AboutViewModel(updater);
+        var model = new MainViewModel(state, updater, nav, about);
+        var settings = new SettingsViewModel(state, model);
+        return (model, state, nav, settings, about);
+    }
+
+    public MainWindow(
+        MainViewModel model,
+        AppState appState,
+        INavigationService navigationService,
+        SettingsViewModel settingsViewModel,
+        AboutViewModel aboutViewModel)
     {
         InitializeComponent();
+        _model = model;
+        _appState = appState;
+        _navigationService = navigationService;
         DataContext = _model;
+
+        _workbenchView = new WorkbenchView { DataContext = _model };
+        _settingsView = new SettingsView { DataContext = settingsViewModel };
+        _aboutView = new AboutView { DataContext = aboutViewModel };
+
         Closing += (_, _) => _model.CancelCommand.Execute(null);
-        KeyDown += (_, e) => { if (!e.KeyModifiers.HasFlag(KeyModifiers.Control)) return; if (e.Key is Key.OemPlus or Key.Add) _model.Zoom = Math.Clamp(_model.Zoom + .1, .75, 1.5); if (e.Key is Key.OemMinus or Key.Subtract) _model.Zoom = Math.Clamp(_model.Zoom - .1, .75, 1.5); if (e.Key == Key.D0) _model.Zoom = 1; };
+        RootNavigation.SelectionChanged += OnNavigationSelectionChanged;
+        _navigationService.Navigated += NavigateByTag;
+        _appState.UiScaleChanged += _ => Avalonia.Threading.Dispatcher.UIThread.Post(UpdateResponsiveLayout);
+
+        ScalingChanged += (_, _) => _appState.SetDetectedRenderScaling(RenderScaling);
+        Loaded += (_, _) => _appState.SetDetectedRenderScaling(RenderScaling);
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty)
+                UpdateTitleBarMetrics();
+        };
+
+        UpdateTitleBarMetrics();
+        ConfigureResponsiveLayout();
+        NavigateByTag("Workbench");
     }
-    private async void OpenPolicies(object? sender, RoutedEventArgs e)
+
+    public void NavigateByTag(string tag)
     {
+        if (tag.StartsWith("Tab:", StringComparison.Ordinal) &&
+            int.TryParse(tag.AsSpan(4), out var tabIndex))
+        {
+            _model.ActiveWorkbenchTabIndex = tabIndex;
+            ShowContent(_workbenchView, tag);
+            return;
+        }
+
+        switch (tag)
+        {
+            case "Settings":
+                ShowContent(_settingsView, "Settings");
+                break;
+            case "About":
+                ShowContent(_aboutView, "About");
+                break;
+            default:
+                ShowContent(_workbenchView, "Workbench");
+                break;
+        }
+    }
+
+    private void ShowContent(Control view, string navTag)
+    {
+        if (!ReferenceEquals(RootNavigation.Content, view))
+            RootNavigation.Content = view;
+
+        _isSyncingNavigation = true;
         try
         {
-            var path = await FileDialogs.OpenAsync(this, "Firewall evidence", "*.csv", "*.xlsx", "*.txt", "*.conf", "*.cfg");
-            if (path is not null)
+            foreach (var item in RootNavigation.MenuItems.Concat(RootNavigation.FooterMenuItems))
             {
-                await _model.LoadAsync(path);
-                if (_model.HasReport)
-                    this.FindControl<TabControl>("ReviewTabs")!.SelectedIndex = 0;
+                if (item is NavigationViewItem navItem && string.Equals(navItem.Tag as string, navTag, StringComparison.Ordinal))
+                {
+                    if (!ReferenceEquals(RootNavigation.SelectedItem, navItem))
+                        RootNavigation.SelectedItem = navItem;
+                    break;
+                }
             }
         }
-        catch (Exception ex) { _model.Status = ex.Message; }
-    }
-    private async void SaveTemplate(object? sender, RoutedEventArgs e)
-    {
-        try
+        finally
         {
-            var path = await FileDialogs.SaveAsync(this, "policy-template.csv", "csv");
-            if (path is not null)
+            _isSyncingNavigation = false;
+        }
+    }
+
+    private void OnNavigationSelectionChanged(object? sender, NavigationViewSelectionChangedEventArgs e)
+    {
+        if (_isSyncingNavigation)
+            return;
+
+        if (e.SelectedItem is NavigationViewItem item && item.Tag is string tag)
+            NavigateByTag(tag);
+    }
+
+    private void UpdateTitleBarMetrics()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            double rightClearance = WindowState == WindowState.Maximized ? 154 : 142;
+            TitleBarLeadingContent.Margin = new Thickness(14, 0, 12, 0);
+            TitleBarTrailingContent.Margin = new Thickness(0, 0, rightClearance, 0);
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            TitleBarLeadingContent.Margin = new Thickness(78, 0, 12, 0);
+            TitleBarTrailingContent.Margin = new Thickness(0, 0, 14, 0);
+        }
+        else
+        {
+            TitleBarLeadingContent.Margin = new Thickness(14, 0, 12, 0);
+            TitleBarTrailingContent.Margin = new Thickness(0, 0, 14, 0);
+        }
+    }
+
+    private void ConfigureResponsiveLayout()
+    {
+        SizeChanged += (_, _) => UpdateResponsiveLayout();
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+        if (screen is not null && WindowState == WindowState.Normal)
+        {
+            var area = screen.WorkingArea;
+            double scale = double.IsFinite(RenderScaling) && RenderScaling > 0 ? RenderScaling : 1.0;
+            double availableWidth = Math.Max(1, area.Width / scale - 16);
+            double availableHeight = Math.Max(1, area.Height / scale - 16);
+            MinWidth = Math.Min(560, availableWidth);
+            MinHeight = Math.Min(360, availableHeight);
+            Width = Math.Min(Width, availableWidth);
+            Height = Math.Min(Height, availableHeight);
+            Position = new PixelPoint(
+                Math.Clamp(Position.X, area.X, Math.Max(area.X, area.Right - (int)Math.Ceiling(Width * scale))),
+                Math.Clamp(Position.Y, area.Y, Math.Max(area.Y, area.Bottom - (int)Math.Ceiling(Height * scale))));
+        }
+        UpdateResponsiveLayout();
+
+        // Only the real desktop lifetime checks for updates; headless test hosts stay offline.
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime)
+            _model.StartBackgroundUpdateCheck();
+    }
+
+    private void UpdateResponsiveLayout()
+    {
+        double width = ClientSize.Width > 0 ? ClientSize.Width : Width;
+        double height = ClientSize.Height > 0 ? ClientSize.Height : Height;
+
+        DeveloperTag.IsVisible = width >= 1000;
+        ThemeButtonLabel.IsVisible = width >= 760;
+
+        double scale = _appState.CurrentUiScale > 0 ? _appState.CurrentUiScale : 1.0;
+        double contentWidth = width / scale;
+        RootNavigation.Width = Math.Max(1000, contentWidth);
+        RootNavigation.Height = Math.Max(600, (height - 64) / scale);
+        RootNavigation.PaneDisplayMode = contentWidth < 900
+            ? NavigationViewPaneDisplayMode.LeftMinimal
+            : NavigationViewPaneDisplayMode.LeftCompact;
+        if (contentWidth < 1120)
+            RootNavigation.IsPaneOpen = false;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            if (e.Key is Key.OemPlus or Key.Add)
             {
-                await _model.SaveTemplateAsync(path);
-                _model.Status = "CSV template saved. Add policy rows in evaluation order.";
+                _model.ZoomInCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (e.Key is Key.OemMinus or Key.Subtract)
+            {
+                _model.ZoomOutCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (e.Key is Key.D0 or Key.NumPad0)
+            {
+                _model.ResetZoomCommand.Execute(null);
+                e.Handled = true;
             }
         }
-        catch (Exception ex) { _model.Status = ex.Message; }
     }
-    private async void ExportExcel(object? sender, RoutedEventArgs e) => await Export("xlsx");
-    private async void ExportJson(object? sender, RoutedEventArgs e) => await Export("json");
-    private async Task Export(string extension)
+
+    private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        try
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+            return;
+        if (e.Source is Visual v && v.FindAncestorOfType<Button>(includeSelf: true) is not null)
+            return;
+        e.Handled = true;
+        if (e.ClickCount == 2 && CanResize)
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+        else
+            BeginMoveDrag(e);
+    }
+
+    private void OnTitleBarDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (e.Source is Visual v && v.FindAncestorOfType<Button>(includeSelf: true) is not null)
         {
-            var path = await FileDialogs.SaveAsync(this, "firewall-review." + extension, extension);
-            if (path is not null)
-                await _model.ExportAsync(path);
+            e.Handled = true;
+            return;
         }
-        catch (Exception ex) { _model.Status = ex.Message; }
-    }
-    private void ToggleTheme(object? sender, RoutedEventArgs e)
-    {
-        if (Application.Current is { } app)
-            app.RequestedThemeVariant = app.ActualThemeVariant == ThemeVariant.Dark ? ThemeVariant.Light : ThemeVariant.Dark;
+        if (CanResize)
+            WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     }
 }

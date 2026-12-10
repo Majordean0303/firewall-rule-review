@@ -1,25 +1,185 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:vm="using:FirewallReview.Desktop" x:Class="FirewallReview.Desktop.MainWindow" x:DataType="vm:MainViewModel" Title="Firewall Rule Review" Width="1280" Height="820" MinWidth="950" MinHeight="620">
-<LayoutTransformControl><LayoutTransformControl.LayoutTransform><ScaleTransform ScaleX="{Binding Zoom}" ScaleY="{Binding Zoom}"/></LayoutTransformControl.LayoutTransform><Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="24">
-<Grid ColumnDefinitions="*,Auto"><StackPanel><TextBlock Text="Firewall Rule Review" FontSize="26" FontWeight="SemiBold"/><TextBlock Text="{Binding Filename}" Margin="0,6" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/></StackPanel><StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"><TextBox Text="{Binding Site}" Watermark="Site name" Width="170"/><ComboBox ItemsSource="{Binding VendorOptions}" SelectedIndex="{Binding VendorIndex}" Width="150"/><Button Content="Open evidence" Click="OpenPolicies" IsEnabled="{Binding !IsBusy}"/><Button Content="Export Excel" Click="ExportExcel" IsEnabled="{Binding HasReport}"/><Button Content="Export JSON" Click="ExportJson" IsEnabled="{Binding HasReport}"/><Button Content="Theme" Click="ToggleTheme"/></StackPanel></Grid>
-<UniformGrid Grid.Row="1" Columns="4" Margin="0,12"><Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" Padding="16" Margin="0,0,10,0" CornerRadius="8"><StackPanel><TextBlock Text="Total policies"/><TextBlock Text="{Binding Total}" FontSize="26" FontWeight="SemiBold"/></StackPanel></Border><Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" Padding="16" Margin="0,0,10,0" CornerRadius="8"><StackPanel><TextBlock Text="High risk"/><TextBlock Text="{Binding High}" FontSize="26" FontWeight="SemiBold"/></StackPanel></Border><Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" Padding="16" Margin="0,0,10,0" CornerRadius="8"><StackPanel><TextBlock Text="Medium risk"/><TextBlock Text="{Binding Medium}" FontSize="26" FontWeight="SemiBold"/></StackPanel></Border><Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}" Padding="16" CornerRadius="8"><StackPanel><TextBlock Text="Low risk"/><TextBlock Text="{Binding Low}" FontSize="26" FontWeight="SemiBold"/></StackPanel></Border></UniformGrid>
-<StackPanel Grid.Row="2" Margin="0,0,0,12"><TextBlock Text="{Binding Summary}" FontWeight="SemiBold"/><TextBlock Text="{Binding Coverage}" TextWrapping="Wrap" MaxHeight="70" Margin="0,6" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/><Grid ColumnDefinitions="260,12,*"><ComboBox ItemsSource="{Binding Categories}" SelectedItem="{Binding Category}" HorizontalAlignment="Stretch"/><TextBox Grid.Column="2" Watermark="Filter policy names, addresses or services" Text="{Binding Search}"/></Grid></StackPanel>
-<TabControl Grid.Row="3" Name="ReviewTabs" SelectedIndex="2">
-<TabItem Header="Policy scan"><Grid ColumnDefinitions="3*,16,*"><DataGrid ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRule}" AutoGenerateColumns="False"><DataGrid.Columns><DataGridTextColumn Header="Name" Binding="{Binding Name}" Width="150"/><DataGridTextColumn Header="Risk" Binding="{Binding Risk}" Width="90"/><DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="80"/><DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="140"/><DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="140"/><DataGridTextColumn Header="Service" Binding="{Binding Service}" Width="120"/><DataGridTextColumn Header="Hits" Binding="{Binding Hits}" Width="85"/></DataGrid.Columns></DataGrid><TabControl Grid.Column="2"><TabItem Header="Rule evidence"><TextBox Text="{Binding SelectedRule.Evidence}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/></TabItem><TabItem Header="Benchmarks"><Grid RowDefinitions="Auto,*"><TextBlock Text="{Binding ConfigurationEvidence}" TextWrapping="Wrap" Margin="0,10"/><DataGrid Grid.Row="1" ItemsSource="{Binding Benchmarks}" AutoGenerateColumns="True"/></Grid></TabItem></TabControl></Grid>
-</TabItem>
-<TabItem Header="Compliance">
-<Grid RowDefinitions="Auto,Auto,110,*" Margin="0,8">
-<StackPanel><TextBlock Text="{Binding AuditSummary}" FontWeight="SemiBold"/><TextBlock Text="{Binding AuditScope}" TextWrapping="Wrap" FontSize="12" Margin="0,4"/></StackPanel>
-<StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12"><ComboBox ItemsSource="{Binding FrameworkOptions}" SelectedItem="{Binding SelectedFramework}" Width="380"/><ComboBox ItemsSource="{Binding AuditStatusOptions}" SelectedItem="{Binding SelectedAuditStatus}" Width="220"/></StackPanel>
-<DataGrid Grid.Row="2" ItemsSource="{Binding FrameworkSummaries}" IsReadOnly="True" AutoGenerateColumns="False"><DataGrid.Columns>
-<DataGridTextColumn Header="Framework" Binding="{Binding Framework}" Width="*"/><DataGridTextColumn Header="Findings" Binding="{Binding Findings}"/><DataGridTextColumn Header="No finding" Binding="{Binding NoFinding}"/><DataGridTextColumn Header="Needs evidence" Binding="{Binding NeedsEvidence}"/><DataGridTextColumn Header="Manual review" Binding="{Binding ManualReview}"/>
-</DataGrid.Columns></DataGrid>
-<Grid Grid.Row="3" ColumnDefinitions="3*,12,2*">
-<DataGrid ItemsSource="{Binding ComplianceRows}" SelectedItem="{Binding SelectedAudit}" IsReadOnly="True" AutoGenerateColumns="False"><DataGrid.Columns>
-<DataGridTextColumn Header="Framework" Binding="{Binding Framework}" Width="180"/><DataGridTextColumn Header="Reference" Binding="{Binding Reference}" Width="150"/><DataGridTextColumn Header="Check" Binding="{Binding Title}" Width="200"/><DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="130"/>
-</DataGrid.Columns></DataGrid>
-<TextBox Grid.Column="2" Text="{Binding AuditDetail}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-</Grid></Grid></TabItem>
-<TabItem Header="Required evidence"><Grid RowDefinitions="Auto,*" Margin="0,10"><StackPanel Orientation="Horizontal" Spacing="12"><Button Content="Save CSV template" Click="SaveTemplate"/><TextBlock Text="Select Palo Alto or Fortinet above before saving a template." VerticalAlignment="Center"/></StackPanel><TextBox Grid.Row="1" Margin="0,12" Text="{Binding RequiredEvidence}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto"/></Grid></TabItem>
-</TabControl>
-<Grid Grid.Row="4" ColumnDefinitions="*,Auto" Margin="0,12,0,0"><TextBlock Text="{Binding Status}"/><StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"><ProgressBar IsIndeterminate="True" IsVisible="{Binding IsBusy}" Width="120"/><Button Content="Cancel" Command="{Binding CancelCommand}" IsEnabled="{Binding IsBusy}"/><TextBlock Text="By Yash Nalawde" VerticalAlignment="Center" FontSize="11"/></StackPanel></Grid>
-</Grid></LayoutTransformControl></Window>
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="using:FluentAvalonia.UI.Controls"
+        xmlns:vm="using:FirewallReview.Desktop"
+        x:Class="FirewallReview.Desktop.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="{Binding ApplicationTitle}"
+        Icon="/Assets/app.ico"
+        Width="1360" Height="840" MinWidth="560" MinHeight="360"
+        SizeToContent="Manual"
+        WindowStartupLocation="CenterScreen"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="PreferSystemChrome"
+        ExtendClientAreaTitleBarHeightHint="38">
+
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- Custom Extend-Client-Area Title Bar -->
+        <Grid x:Name="TitleBar" Grid.Row="0" Height="38" ColumnDefinitions="*,24,Auto"
+              Background="Transparent"
+              PointerPressed="OnTitleBarPointerPressed"
+              DoubleTapped="OnTitleBarDoubleTapped">
+
+            <!-- App Icon & Title -->
+            <Grid x:Name="TitleBarLeadingContent" Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="14,0,0,0">
+                <Image Source="/Assets/app_64.png" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                           Text="{Binding ApplicationTitle}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+            </Grid>
+
+            <!-- Trailing Content: Update Pill, UI Zoom Controls, Developer Tag & Theme Toggle -->
+            <StackPanel x:Name="TitleBarTrailingContent" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8" Margin="0,0,142,0">
+                <!-- Feature 04: Auto-Update Pill -->
+                <Button x:Name="UpdateAvailablePill"
+                        Classes="accent"
+                        Command="{Binding PromptUpdateCommand}"
+                        IsVisible="{Binding IsUpdateAvailable}"
+                        CornerRadius="14"
+                        Height="28"
+                        MinHeight="28"
+                        Padding="12,0"
+                        Cursor="Hand"
+                        ToolTip.Tip="New version available — click to review and install">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="Download" FontSize="13"/>
+                        <TextBlock Text="{Binding AvailableUpdateText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+
+                <!-- UI Scale Zoom Pill -->
+                <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        Height="28"
+                        Padding="4,2"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ZoomOutButton" MinWidth="0" MinHeight="0" Command="{Binding ZoomOutCommand}"
+                                Background="Transparent" BorderThickness="0" Padding="6,0" Height="22" Cursor="Hand"
+                                ToolTip.Tip="Zoom Out (Ctrl -)">
+                            <TextBlock Text="-" FontSize="14" FontWeight="Bold"/>
+                        </Button>
+                        <Button x:Name="ResetZoomButton" MinWidth="0" MinHeight="0" Command="{Binding ResetZoomCommand}"
+                                Background="Transparent" BorderThickness="0" Padding="4,0" Height="22" Cursor="Hand"
+                                ToolTip.Tip="Reset Zoom (Ctrl 0)">
+                            <TextBlock Text="{Binding UiScaleText}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </Button>
+                        <Button x:Name="ZoomInButton" MinWidth="0" MinHeight="0" Command="{Binding ZoomInCommand}"
+                                Background="Transparent" BorderThickness="0" Padding="6,0" Height="22" Cursor="Hand"
+                                ToolTip.Tip="Zoom In (Ctrl +)">
+                            <TextBlock Text="+" FontSize="14" FontWeight="Bold"/>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- Developer Attribution Pill -->
+                <Border x:Name="DeveloperTag" Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        Height="28"
+                        Padding="10,0"
+                        VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
+                        <ui:SymbolIcon Symbol="Contact" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock Text="By Yash Nalawde" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Theme Toggle Pill -->
+                <Button Command="{Binding ToggleThemeCommand}"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        CornerRadius="14"
+                        Height="28"
+                        MinHeight="28"
+                        Padding="12,0"
+                        Cursor="Hand"
+                        ToolTip.Tip="Switch between Dark and Light Mode">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <ui:SymbolIcon Symbol="{Binding ThemeSymbol}" FontSize="14" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+                        <TextBlock x:Name="ThemeButtonLabel" Text="{Binding ThemeButtonText}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+
+            <!-- Global Activity Progress Bar -->
+            <ProgressBar Grid.Column="0" Grid.ColumnSpan="3" VerticalAlignment="Bottom" Height="3"
+                         IsIndeterminate="True" IsVisible="{Binding IsBusy}" IsHitTestVisible="False"
+                         Foreground="{DynamicResource AccentFillColorDefaultBrush}" Background="Transparent" BorderThickness="0"/>
+        </Grid>
+
+        <!-- Main Navigation Host inside LayoutTransformControl for crisp Skia DPI scaling -->
+        <LayoutTransformControl Grid.Row="1">
+            <LayoutTransformControl.LayoutTransform>
+                <ScaleTransform ScaleX="{Binding UiScale}" ScaleY="{Binding UiScale}"/>
+            </LayoutTransformControl.LayoutTransform>
+            <ui:NavigationView x:Name="RootNavigation"
+                               PaneDisplayMode="LeftCompact"
+                               CompactPaneLength="48"
+                               OpenPaneLength="216"
+                               IsPaneOpen="False"
+                               IsSettingsVisible="False">
+                <ui:NavigationView.MenuItems>
+                    <ui:NavigationViewItem Content="Policy Review" Tag="Workbench">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="Home"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                    <ui:NavigationViewItem Content="Rules" Tag="Tab:0">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="List"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                    <ui:NavigationViewItem Content="Compliance" Tag="Tab:1">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="Accept"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                    <ui:NavigationViewItem Content="Evidence Guide" Tag="Tab:2">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="Document"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                    <ui:NavigationViewItem Content="Review Alerts" Tag="Tab:3">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="Important"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                    <ui:NavigationViewItem Content="Reports" Tag="Tab:4">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="Save"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                </ui:NavigationView.MenuItems>
+
+                <ui:NavigationView.FooterMenuItems>
+                    <ui:NavigationViewItem Content="Settings" Tag="Settings">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="Setting"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                    <ui:NavigationViewItem Content="About &amp; System" Tag="About">
+                        <ui:NavigationViewItem.IconSource>
+                            <ui:SymbolIconSource Symbol="Help"/>
+                        </ui:NavigationViewItem.IconSource>
+                    </ui:NavigationViewItem>
+                </ui:NavigationView.FooterMenuItems>
+            </ui:NavigationView>
+        </LayoutTransformControl>
+
+        <!-- Compact Footer Status Strip -->
+        <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Padding="16,4">
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <ProgressBar Width="40" Height="3" IsIndeterminate="True" IsVisible="{Binding IsBusy}"/>
+                    <TextBlock Classes="secondary" Text="{Binding Status}" MaxWidth="620" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Status}"/>
+                    <Button Classes="quiet" Content="Cancel" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}"/>
+                </StackPanel>
+                <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding Summary}" MaxWidth="520" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

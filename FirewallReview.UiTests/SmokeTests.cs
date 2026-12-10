@@ -1,9 +1,12 @@
 using Avalonia;
+using DocumentFormat.OpenXml.Packaging;
+using W = DocumentFormat.OpenXml.Wordprocessing;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Xunit;
 using FirewallReview.Desktop;
 [assembly: AvaloniaTestApplication(typeof(FirewallReview.UiTests.TestAppBuilder))]
@@ -36,10 +39,12 @@ public class SmokeTests
         finally { window.Close(); }
     }
     [AvaloniaFact]
-    public async Task Policy_import_and_Excel_export_use_the_native_engine()
+    public async Task Policy_import_and_reports_use_the_native_engine()
     {
         var window = new MainWindow();
-        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".xlsx");
+        var xlsxPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".xlsx");
+        var pdfPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".pdf");
+        var docxPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".docx");
         try
         {
             window.Show();
@@ -49,6 +54,11 @@ public class SmokeTests
             Assert.True(model.HasReport);
             Assert.NotEmpty(model.Rows);
             Assert.NotNull(model.SelectedRule);
+            Assert.Contains("SECURITY FINDINGS", model.SelectedRule.Evidence);
+            Assert.NotEqual("READY", model.SecurityGrade);
+            Assert.NotEmpty(model.AlertRows);
+            Assert.NotEmpty(model.CommandRequirements);
+            Assert.Contains("Enterprise Firewall Policy", model.MarkdownPreview);
             Assert.Equal(9, model.FrameworkSummaries.Count);
             Assert.NotEmpty(model.ComplianceRows);
             model.SelectedFramework = "PCI DSS v4.0.1";
@@ -57,16 +67,74 @@ public class SmokeTests
             Assert.NotEmpty(model.ComplianceRows);
             Assert.All(model.ComplianceRows, r => Assert.Equal("Needs evidence", r.Status));
             Assert.Contains("Required evidence", model.AuditDetail);
-            var tabs = window.FindControl<TabControl>("ReviewTabs")!;
+            window.NavigateByTag("Workbench");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var tabs = window.GetVisualDescendants().OfType<TabControl>().First(t => t.Name == "ReviewTabs");
             tabs.SelectedIndex = 1;
             Dispatcher.UIThread.RunJobs();
             Assert.Equal(1, tabs.SelectedIndex);
             window.UpdateLayout();
             tabs.SelectedIndex = 2;
             Assert.Contains("show full-configuration", model.RequiredEvidence);
-            await model.ExportAsync(path);
-            Assert.True(new FileInfo(path).Length > 1000);
+            tabs.SelectedIndex = 3;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            model.SelectedAlertType = "Rule lifecycle";
+            Assert.NotEmpty(model.AlertRows);
+            Assert.All(model.AlertRows, alert => Assert.Equal("Rule lifecycle", alert.Category));
+            model.SelectedAlertSeverity = "Critical";
+            Assert.Empty(model.AlertRows);
+            Assert.Null(model.SelectedAlert);
+            model.SelectedAlertType = "Access scope";
+            Assert.Equal("ALT-NET-001", Assert.Single(model.AlertRows).Id);
+            Assert.All(model.AlertRows, a => Assert.Equal("Critical", a.Severity));
+            tabs.SelectedIndex = 4;
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            await model.ExportAsync(xlsxPath);
+            await model.ExportAsync(pdfPath);
+            await model.ExportAsync(docxPath);
+            Assert.True(new FileInfo(xlsxPath).Length > 1000);
+            Assert.True(new FileInfo(pdfPath).Length > 1000);
+            using var word = WordprocessingDocument.Open(docxPath, false);
+            var body = word.MainDocumentPart!.Document.Body!;
+            Assert.Contains(body.Elements<W.Table>(), table => table.InnerText.Contains("Policy Name"));
+            Assert.Contains(body.Elements<W.Paragraph>(), paragraph => paragraph.InnerText.Contains("Showing ") &&
+                paragraph.InnerText.Contains("high and medium risk rules"));
         }
-        finally { window.Close(); File.Delete(path); }
+        finally
+        {
+            window.Close();
+            File.Delete(xlsxPath);
+            File.Delete(pdfPath);
+            File.Delete(docxPath);
+        }
     }
+    [AvaloniaFact]
+    public async Task Filtered_csv_contains_only_visible_rules_and_retains_headers_when_empty()
+    {
+        var model = new MainViewModel();
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        try
+        {
+            await model.LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "palo.csv"));
+            var original = model.Rows.ToArray();
+            Assert.True(original.Length > 1);
+            model.Search = original[0].Name;
+            Assert.Single(model.Rows);
+            await model.ExportAsync(path);
+            var subset = await FirewallReview.Core.PolicyReader.ReadAsync(path);
+            Assert.Equal(original[0].Name, Assert.Single(subset.Rules).Name);
+
+            model.Search = "absent-policy-name";
+            Assert.Empty(model.Rows);
+            Assert.Null(model.SelectedRule);
+            Assert.Equal("No rules match this view.", model.RuleEmptyMessage);
+            await model.ExportAsync(path);
+            Assert.Equal(string.Join(",", original[0].Rule.Fields.Keys), Assert.Single(await File.ReadAllLinesAsync(path)));
+        }
+        finally { File.Delete(path); }
+    }
+
 }

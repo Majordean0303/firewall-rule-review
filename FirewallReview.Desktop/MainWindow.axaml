@@ -117,10 +117,10 @@
                 <ScaleTransform ScaleX="{Binding UiScale}" ScaleY="{Binding UiScale}"/>
             </LayoutTransformControl.LayoutTransform>
             <ui:NavigationView x:Name="RootNavigation"
-                               PaneDisplayMode="LeftCompact"
+                               PaneDisplayMode="Left"
                                CompactPaneLength="48"
-                               OpenPaneLength="216"
-                               IsPaneOpen="False"
+                               OpenPaneLength="220"
+                               IsPaneOpen="True"
                                IsSettingsVisible="False">
                 <ui:NavigationView.MenuItems>
                     <ui:NavigationViewItem Content="Policy Review" Tag="Workbench">

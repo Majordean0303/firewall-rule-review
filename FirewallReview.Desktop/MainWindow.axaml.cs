@@ -196,11 +196,8 @@ public partial class MainWindow : Window
         double contentWidth = width / scale;
         RootNavigation.Width = Math.Max(1000, contentWidth);
         RootNavigation.Height = Math.Max(600, (height - 64) / scale);
-        RootNavigation.PaneDisplayMode = contentWidth < 900
-            ? NavigationViewPaneDisplayMode.LeftMinimal
-            : NavigationViewPaneDisplayMode.LeftCompact;
-        if (contentWidth < 1120)
-            RootNavigation.IsPaneOpen = false;
+        // Navigation pane follows Network Health Reporter: PaneDisplayMode="Left", open by default,
+        // collapsed only by the user via the hamburger button (no width-driven collapse).
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

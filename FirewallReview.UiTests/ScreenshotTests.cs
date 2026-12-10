@@ -26,6 +26,17 @@ public class ScreenshotTests
         return dir;
     }
 
+    private static readonly (string Key, string Hex)[] SuiteAccentPalette =
+    [
+        ("SystemAccentColor", "#04827D"),
+        ("SystemAccentColorDark1", "#036A64"),
+        ("SystemAccentColorDark2", "#024C45"),
+        ("SystemAccentColorDark3", "#012921"),
+        ("SystemAccentColorLight1", "#05B0AA"),
+        ("SystemAccentColorLight2", "#38F9F3"),
+        ("SystemAccentColorLight3", "#7DFBFA"),
+    ];
+
     [AvaloniaFact]
     public async Task Capture_readme_screenshots_in_dark_and_light()
     {
@@ -33,10 +44,15 @@ public class ScreenshotTests
         if (dir is null)
             return;
 
-        // Headless hosts have no OS accent colour; pin the Windows default accent so captures match a stock desktop.
-        foreach (var style in Avalonia.Application.Current!.Styles)
+        // Screenshot renderer only (the shipped app keeps PreferUserAccentColor): pin the suite's teal accent
+        // palette used by the sibling apps' README shots (Light fill #036A64, Dark fill #38F9F3). The full
+        // seven-step palette is set because FluentAvalonia derives different shades from a single custom colour.
+        var app = Avalonia.Application.Current!;
+        foreach (var style in app.Styles)
             if (style is FluentAvalonia.Styling.FluentAvaloniaTheme fa)
-                fa.CustomAccentColor = Avalonia.Media.Color.Parse("#0078D4");
+                fa.CustomAccentColor = null;
+        foreach (var (key, hex) in SuiteAccentPalette)
+            app.Resources[key] = Avalonia.Media.Color.Parse(hex);
 
         var state = new AppState();
         var updater = new UpdateService();

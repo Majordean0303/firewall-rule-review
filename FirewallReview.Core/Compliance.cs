@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 namespace FirewallReview.Core;
 
 public sealed record AuditCheck(string Id, string Area, string Status, string Evidence, string Recommendation, string RequiredEvidence, string AffectedRules);
@@ -9,6 +10,9 @@ public sealed record ComplianceRow(string Framework, string Reference, string Ch
         "NET-02" => "Unrestricted services",
         "NET-03" => "Missing inspection profiles",
         "NET-04" => "Policy shadowing",
+        "NET-05" => "Exposed administrative services",
+        "NET-06" => "Database and lateral movement exposure",
+        "NET-07" => "Zone wildcard and negated selectors",
         "LOG-01" => "Policy logging",
         "ENC-01" => "Cleartext services",
         "REV-01" => "Unused policy review",
@@ -20,6 +24,22 @@ public sealed record ComplianceRow(string Framework, string Reference, string Ch
         "CFG-zone_protection" => "Zone protection",
         "MAN-01" => "Scope and operating effectiveness",
         _ => Check
+    };
+    public string StatusBadgeBackground => Status switch
+    {
+        "Finding" => "#25DC2626",
+        "Needs evidence" => "#25FB8C00",
+        "Manual review" => "#251E88E5",
+        "No finding" => "#25059669",
+        _ => "#20808080"
+    };
+    public string StatusBadgeForeground => Status switch
+    {
+        "Finding" => "#EF4444",
+        "Needs evidence" => "#FFA726",
+        "Manual review" => "#42A5F5",
+        "No finding" => "#10B981",
+        _ => "#A0A0A0"
     };
 }
 public sealed record FrameworkSummary(string Framework, int Findings, int NoFinding, int NeedsEvidence, int ManualReview);
@@ -63,6 +83,8 @@ public static class Compliance
         }
         var source = pa ? "Source Address" : "Source";
         var dest = pa ? "Destination Address" : "Destination";
+        var srcZone = pa ? "Source Zone" : "From";
+        var dstZone = pa ? "Destination Zone" : "To";
         Check("NET-01", "Network", permit, r => Is(r.Get(source), "any", "all", "0.0.0.0/0", "::/0") || Is(r.Get(dest), "any", "all", "0.0.0.0/0", "::/0"), [source, dest, "Action"],
             "Validate business need; narrow permitted sources/destinations and document exceptions.", "Broad access is a review finding, not proof of a standards violation.");
         Check("NET-02", "Network", permit, r => Is(r.Get("Service"), "any", "all"), ["Service", "Action"], "Restrict services to approved protocols and ports.", "Named service groups need object definitions for full coverage.");
@@ -72,8 +94,14 @@ public static class Compliance
         var profile = pa ? "Profile" : "Security Profiles";
         Check("NET-03", "Network", permit, r => r.Fields.ContainsKey(profile) && Is(r.Get(profile), "", "none", "no-inspection"), [profile, "Action"],
             "Apply appropriate inspection profiles or record an approved exception.", "Profile names alone do not validate profile content.");
-        Check("ENC-01", "Crypto", permit, r => System.Text.RegularExpressions.Regex.IsMatch(r.Get("Service"), @"(?:^|[-_\s,;:/])(?:21|23|80|ftp|telnet|http)(?:[-_\s,;:/]|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), ["Service"],
+        Check("ENC-01", "Crypto", permit, r => Regex.IsMatch(r.Get("Service"), @"(?:^|[-_\s,;:/])(?:20|21|23|69|80|110|143|161|ftp|telnet|tftp|http|pop3|imap|snmp)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), ["Service"],
             "Replace cleartext protocols or document required protected transport and compensating controls.", "Service-name heuristic; encrypted tunnels and custom objects require review.");
+        Check("NET-05", "Network", permit, r => Regex.IsMatch(r.Get("Service"), @"(?:^|[-_\s,;:/])(?:22|3389|5900|5985|5986|8443|rdp|ssh|vnc|winrm)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), ["Service", source, dest],
+            "Restrict administrative services (SSH, RDP, WinRM, VNC) to bastion/jump hosts with MFA.", "Administrative port exposure increases lateral movement and brute-force risk.");
+        Check("NET-06", "Network", permit, r => Regex.IsMatch(r.Get("Service"), @"(?:^|[-_\s,;:/])(?:135|137|138|139|389|445|1433|1434|1521|2049|3306|5432|6379|9200|27017|smb|ms-ds-smb|netbios|msrpc|rpc|ldap|mssql|mysql|postgres|postgresql|oracle|redis|mongodb|nfs|cifs)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), ["Service", source, dest],
+            "Isolate database, directory and file-sharing protocols (SMB, RPC, SQL, LDAP, NFS) to strictly scoped application tiers.", "Direct cross-zone database or SMB access enables ransomware propagation and data exfiltration.");
+        Check("NET-07", "Network", permit, r => Is(r.Get(srcZone), "any", "all") || Is(r.Get(dstZone), "any", "all") || Is(r.Get("Negate Source"), "yes", "true", "enable") || Is(r.Get("Negate Destination"), "yes", "true", "enable"), [srcZone, dstZone],
+            "Bind policies to explicit security zones/interfaces and replace negated permit selectors with positive allowlists.", "Any-zone policies and negated address selectors bypass zone-based segmentation boundaries.");
         var zeroPositions = report.Tables["Zero Hit Rules"].Select(r => r.Position).ToHashSet();
         var hitField = pa ? (active.Any(r => r.Fields.ContainsKey("Rule Usage Hit Count")) ? "Rule Usage Hit Count" : "Rule Usage Rule Usage") : "Hit Count";
         Check("REV-01", "Review", active, r => zeroPositions.Contains(r.Position), [hitField],

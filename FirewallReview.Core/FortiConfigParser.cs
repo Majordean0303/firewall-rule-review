@@ -50,6 +50,21 @@ public static class FortiConfigParser
             throw new InvalidDataException("Incomplete FortiOS configuration: missing next/end. Export the complete configuration.");
         var rules = new List<PolicyRule>();
         var cis = new Dictionary<string, CisCheck>();
+        var nist = new Dictionary<string, object?>
+        {
+            ["sw_version"] = Regex.Match(raw, @"(?m)^(?:Version:\s*|#config-version=)([^\r\n]+)") is { Success: true } ver ? ver.Groups[1].Value.Trim() : "Not Found (Collect 'get system status' or config header)",
+            ["default_deny_enforced"] = false
+        };
+        if (Regex.Match(raw, @"(?m)^Serial-Number:\s*(\S+)") is { Success: true } serialMatch)
+            nist["serial"] = serialMatch.Groups[1].Value;
+        if (Regex.Match(raw, @"(?m)^Hostname:\s*(\S+)") is { Success: true } hostStatusMatch)
+            nist["hostname"] = hostStatusMatch.Groups[1].Value;
+
+        var insecureInterfaces = new List<string>();
+        int localInCount = 0;
+        int policy6Count = 0;
+        int dosPolicyCount = 0;
+
         var notes = new List<string> { "FortiOS configuration import: hit counters are unknown; named objects/groups are not expanded. Supply policy CSV counters for usage review. Missing explicit settings need evidence. Only config firewall policy is imported; policy6, local-in, proxy policies, NAT and routing are outside this scan." };
         void Record(string key, CisCheck check, string scope)
         {
@@ -105,13 +120,28 @@ public static class FortiConfigParser
                         ["Security Profiles"] = inspection,
                         ["Log"] = policy.Get("logtraffic") == "disable" ? "disabled" : policy.Get("logtraffic"),
                         ["Hit Count"] = "unknown",
-                        ["Description"] = policy.Get("comments", "")
+                        ["Description"] = SecretRedactor.Redact(policy.Get("comments", ""))
                     }));
                 }
             if (node.Name == "system global" && node.Kind == "config")
             {
                 var timeout = node.Get("admintimeout");
                 Record("idle_timeout", new(int.TryParse(timeout, out var minutes) ? minutes is > 0 and <= 10 ? "Pass" : "Fail" : "Unknown", timeout, "Admin idle timeout (local review threshold: 1–10 minutes)"), vdom);
+                if (node.Values.ContainsKey("pre-login-banner") || node.Values.ContainsKey("post-login-banner"))
+                {
+                    var pre = node.Get("pre-login-banner", "disable");
+                    var post = node.Get("post-login-banner", "disable");
+                    var bannerPass = pre == "enable" || post == "enable";
+                    Record("login_banner", new(bannerPass ? "Pass" : "Fail", $"pre={pre}, post={post}", "Legal Login Banner (pre/post-login-banner)"), vdom);
+                }
+                if (node.Values.ContainsKey("hostname"))
+                    nist["hostname"] = node.Get("hostname");
+                if (node.Values.ContainsKey("admin-lockout-threshold") || node.Values.ContainsKey("admin-lockout-duration"))
+                    nist["admin_lockout"] = $"threshold={node.Get("admin-lockout-threshold")}, duration={node.Get("admin-lockout-duration")}s";
+                if (node.Values.ContainsKey("admin-ssh-v1"))
+                    nist["ssh_v1_status"] = node.Get("admin-ssh-v1") == "disable" ? "Pass (Disabled)" : "Fail (SSHv1 Enabled)";
+                if (node.Values.ContainsKey("admin-https-ssl-versions"))
+                    nist["tls_versions"] = node.Get("admin-https-ssl-versions");
             }
             if (node.Name == "system password-policy" && node.Kind == "config")
             {
@@ -119,12 +149,79 @@ public static class FortiConfigParser
                 var length = node.Get("minimum-length");
                 Record("pwd_complexity", new(status == "disable" ? "Fail" : status == "enable" && int.TryParse(length, out var n) ? n >= 12 ? "Pass" : "Fail" : "Unknown", $"status={status}, minimum-length={length}", "Local password baseline (enabled; minimum 12 characters)"), vdom);
             }
+            if (node.Name == "system admin" && node.Kind == "config")
+            {
+                var admins = node.Children.Where(c => c.Kind == "edit").ToList();
+                if (admins.Count > 0)
+                {
+                    var unrestricted = admins.Where(a => !a.Values.Keys.Any(k => k.StartsWith("trusthost", StringComparison.OrdinalIgnoreCase)) || a.Values.Any(kv => kv.Key.StartsWith("trusthost", StringComparison.OrdinalIgnoreCase) && kv.Value.Contains("0.0.0.0 0.0.0.0"))).Select(a => a.Name).ToList();
+                    Record("mgmt_acls", new(unrestricted.Count == 0 ? "Pass" : "Fail", unrestricted.Count == 0 ? $"Trusted hosts enforced ({admins.Count} admins)" : $"Unrestricted admin(s): {string.Join(", ", unrestricted)}", "Management Interface & Admin Trusthost ACLs"), vdom);
+                }
+            }
+            if (node.Name == "system interface" && node.Kind == "config")
+            {
+                foreach (var iface in node.Children.Where(c => c.Kind == "edit"))
+                {
+                    var access = iface.Get("allowaccess", "");
+                    var bad = new List<string>();
+                    if (Regex.IsMatch(access, @"\btelnet\b", RegexOptions.IgnoreCase))
+                        bad.Add("Telnet");
+                    if (Regex.IsMatch(access, @"\bhttp\b", RegexOptions.IgnoreCase))
+                        bad.Add("HTTP (Cleartext)");
+                    if (bad.Count > 0)
+                        insecureInterfaces.Add($"{iface.Name} ({string.Join(", ", bad)})");
+                }
+            }
+            if (node.Name == "system ha" && node.Kind == "config")
+            {
+                var mode = node.Get("mode", "standalone");
+                var enc = node.Get("encryption", "disable");
+                nist["ha_status"] = $"mode={mode}, encryption={enc}";
+            }
+            if (node.Name == "system ntp" && node.Kind == "config")
+                nist["ntp_status"] = $"ntpsync={node.Get("ntpsync", "unknown")}";
+            if ((node.Name == "log syslogd setting" || node.Name == "log fortianalyzer setting") && node.Kind == "config")
+            {
+                var status = node.Get("status", "disable");
+                var server = node.Get("server", "none");
+                if (status == "enable" || !nist.ContainsKey("syslog_forwarding"))
+                    nist["syslog_forwarding"] = $"{node.Name}: status={status}, server={server}";
+            }
+            if (node.Name == "system snmp community" && node.Kind == "config" && node.Children.Any(c => c.Kind == "edit" && c.Get("status", "enable") != "disable"))
+                nist["snmp_security"] = "Fail (Cleartext SNMPv1/v2c community enabled)";
+            if (node.Name == "system snmp user" && node.Kind == "config" && !nist.ContainsKey("snmp_security") && node.Children.Any(c => c.Kind == "edit"))
+                nist["snmp_security"] = "Pass (SNMPv3 configured)";
+            if (node.Name == "firewall DoS-policy" && node.Kind == "config")
+            {
+                var policies = node.Children.Where(c => c.Kind == "edit").ToList();
+                dosPolicyCount += policies.Count;
+                Record("zone_protection", new(policies.Count > 0 ? "Pass" : "Fail", $"{policies.Count} DoS policy entry(s)", "Untrust Zone / DoS Flood Protection"), vdom);
+            }
+            if (node.Name == "firewall local-in-policy" && node.Kind == "config")
+                localInCount += node.Children.Count(c => c.Kind == "edit");
+            if (node.Name == "firewall policy6" && node.Kind == "config")
+                policy6Count += node.Children.Count(c => c.Kind == "edit");
+
             foreach (var child in node.Children)
                 Visit(child, vdom);
         }
         Visit(root, "root");
         if (rules.Count == 0)
             throw new InvalidDataException("No config firewall policy entries found. Include the complete firewall policy section or use a policy CSV.");
-        return new(FirewallVendor.Fortinet, rules, notes, null, cis);
+        nist["insecure_mgt_profiles"] = insecureInterfaces;
+        if (dosPolicyCount > 0)
+            nist["dos_policies"] = dosPolicyCount;
+        if (localInCount > 0)
+            nist["local_in_policies"] = localInCount;
+        if (policy6Count > 0)
+            nist["ipv6_policies"] = policy6Count;
+        var lastActive = rules.LastOrDefault(r => r.Get("Status").Equals("enable", StringComparison.OrdinalIgnoreCase) || r.Get("Status").Equals("enabled", StringComparison.OrdinalIgnoreCase));
+        if (lastActive is not null)
+        {
+            var isDeny = lastActive.Get("Action").Equals("deny", StringComparison.OrdinalIgnoreCase) && lastActive.Get("Source").Equals("all", StringComparison.OrdinalIgnoreCase) && lastActive.Get("Destination").Equals("all", StringComparison.OrdinalIgnoreCase);
+            nist["default_deny_enforced"] = isDeny;
+            nist["default_deny_logged"] = isDeny && !lastActive.Get("Log").Equals("disabled", StringComparison.OrdinalIgnoreCase) && !lastActive.Get("Log").Equals("unknown", StringComparison.OrdinalIgnoreCase);
+        }
+        return new(FirewallVendor.Fortinet, rules, notes, nist, cis);
     }
 }

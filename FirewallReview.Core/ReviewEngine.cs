@@ -5,12 +5,19 @@ namespace FirewallReview.Core;
 
 public static class ReviewEngine
 {
-    private static readonly Regex Admin = new(@"(?:^|[-_\s,;:/])(?:22|3389|rdp|ssh)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
-    private static readonly Regex Cleartext = new(@"(?:^|[-_\s,;:/])(?:21|23|80|ftp|telnet|http)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+    private static readonly Regex Admin = new(@"(?:^|[-_\s,;:/])(?:22|3389|5900|5985|5986|8443|rdp|ssh|vnc|winrm)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+    private static readonly Regex Cleartext = new(@"(?:^|[-_\s,;:/])(?:20|21|23|69|80|110|143|161|ftp|telnet|tftp|http|pop3|imap|snmp)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+    private static readonly Regex LateralAndDb = new(@"(?:^|[-_\s,;:/])(?:135|137|138|139|389|445|1433|1434|1521|2049|3306|5432|6379|9200|27017|smb|ms-ds-smb|netbios|msrpc|rpc|ldap|mssql|mysql|postgres|postgresql|oracle|redis|mongodb|nfs|cifs)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+
     private static bool Eq(string x, string y) => x.Trim().Equals(y, StringComparison.OrdinalIgnoreCase);
     private static bool Missing(string value) => value.Length == 0 || Eq(value, "none");
-    private static bool Truth(string value) => new[] { "yes", "true", "1", "disabled", "disable" }.Any(v => Eq(value, v));
+    private static bool IsDisabledValue(string value) => new[] { "yes", "true", "1", "disabled", "disable" }.Any(v => Eq(value, v));
+    private static bool IsTruthyFlag(string value) => new[] { "yes", "true", "1", "enable", "enabled" }.Any(v => Eq(value, v));
     private static decimal? Counter(string value) => decimal.TryParse(value.Replace(",", ""), NumberStyles.Number, CultureInfo.InvariantCulture, out var number) && number >= 0 ? number : null;
+
+    private static bool HasBroadCidr(string value) =>
+        Members(value).Any(m => Network.TryParse(m) is { } net && m.Contains('/') && net.Prefix < 16);
+
     public static ReviewResult Analyze(PolicyInput input, string site, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
@@ -19,40 +26,109 @@ public static class ReviewEngine
         var pa = input.Vendor == FirewallVendor.PaloAlto;
         var rules = input.Rules;
         var notes = new List<string>(input.CoverageNotes);
-        bool Disabled(PolicyRule r) => pa ? (r.Fields.ContainsKey("Disabled") ? Truth(r.Get("Disabled")) : r.Name.EndsWith("_Disabled", StringComparison.OrdinalIgnoreCase)) : (Eq(r.Get("Status"), "disabled") || Eq(r.Get("Status"), "disable"));
+        var srcField = pa ? "Source Address" : "Source";
+        var dstField = pa ? "Destination Address" : "Destination";
+        var srcZoneField = pa ? "Source Zone" : "From";
+        var dstZoneField = pa ? "Destination Zone" : "To";
+
+        bool Disabled(PolicyRule r) => pa ? (r.Fields.ContainsKey("Disabled") ? IsDisabledValue(r.Get("Disabled")) : r.Name.EndsWith("_Disabled", StringComparison.OrdinalIgnoreCase)) : (Eq(r.Get("Status"), "disabled") || Eq(r.Get("Status"), "disable"));
         bool Active(PolicyRule r) => pa ? !Disabled(r) : (Eq(r.Get("Status"), "enabled") || Eq(r.Get("Status"), "enable"));
         string Hit(PolicyRule r) => pa ? (r.Fields.ContainsKey("Rule Usage Hit Count") ? r.Get("Rule Usage Hit Count") : r.Get("Rule Usage Rule Usage")) : r.Get("Hit Count");
         bool Zero(PolicyRule r) => Counter(Hit(r)) == 0 || (pa && Eq(Hit(r), "unused"));
         bool Accept(PolicyRule r) => Eq(r.Get("Action"), "allow") || Eq(r.Get("Action"), "accept");
-        bool Source(PolicyRule r) => Eq(r.Get(pa ? "Source Address" : "Source"), pa ? "any" : "all");
-        bool Destination(PolicyRule r) => Eq(r.Get(pa ? "Destination Address" : "Destination"), pa ? "any" : "all") && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
-        bool Service(PolicyRule r) => (Eq(r.Get("Service"), pa ? "any" : "all") || (pa && Eq(r.Get("Service"), "application-default"))) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
+        bool Source(PolicyRule r) => Eq(r.Get(srcField), pa ? "any" : "all") || Eq(r.Get(srcField), "any") || Eq(r.Get(srcField), "all") || Eq(r.Get(srcField), "0.0.0.0/0") || Eq(r.Get(srcField), "::/0");
+        bool Destination(PolicyRule r) => (Eq(r.Get(dstField), pa ? "any" : "all") || Eq(r.Get(dstField), "any") || Eq(r.Get(dstField), "all") || Eq(r.Get(dstField), "0.0.0.0/0") || Eq(r.Get(dstField), "::/0")) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
+        bool Service(PolicyRule r) => (Eq(r.Get("Service"), pa ? "any" : "all") || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || (pa && Eq(r.Get("Service"), "application-default"))) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
         bool Profile(PolicyRule r) => Accept(r) && (pa ? Missing(r.Get("Profile")) : (Missing(r.Get("Security Profiles")) || r.Get("Security Profiles").Contains("no-inspection", StringComparison.OrdinalIgnoreCase)));
         bool Logs(PolicyRule r) => pa ? Missing(r.Get("Options")) : Missing(r.Get("Log")) || Eq(r.Get("Log"), "disable") || Eq(r.Get("Log"), "disabled") || Eq(r.Get("Log"), "utm");
         bool Tags(PolicyRule r) => pa && Eq(r.Get("Tags"), "none");
-        bool High(PolicyRule r) => Accept(r) && (Source(r) || Destination(r) || Service(r) || Profile(r) || (pa && Cleartext.IsMatch(r.Get("Service"))));
-        bool Medium(PolicyRule r) => !High(r) && (Zero(r) || Logs(r) || Tags(r) || (pa && Accept(r) && Admin.IsMatch(r.Get("Service"))));
+        bool ZoneAny(PolicyRule r) => Accept(r) && (Eq(r.Get(srcZoneField), "any") || Eq(r.Get(srcZoneField), "all") || Eq(r.Get(dstZoneField), "any") || Eq(r.Get(dstZoneField), "all"));
+        bool Negated(PolicyRule r) => Accept(r) && (IsTruthyFlag(r.Get("Negate Source")) || IsTruthyFlag(r.Get("Negate Destination")));
+        bool BroadSubnet(PolicyRule r) => Accept(r) && (HasBroadCidr(r.Get(srcField)) || HasBroadCidr(r.Get(dstField)));
+        bool QuadAny(PolicyRule r) => Accept(r) && Source(r) && Destination(r) && Service(r);
+        bool High(PolicyRule r) => Accept(r) && (Source(r) || Destination(r) || Service(r) || Profile(r) || Cleartext.IsMatch(r.Get("Service")) || LateralAndDb.IsMatch(r.Get("Service")));
+        bool Medium(PolicyRule r) => !High(r) && (Zero(r) || Logs(r) || Tags(r) || Negated(r) || (Accept(r) && Admin.IsMatch(r.Get("Service"))));
+
         var disabled = rules.Where(Disabled).ToList();
         var active = rules.Where(Active).ToList();
         var zero = active.Where(Zero).ToList();
         var hit = active.Where(r => Counter(Hit(r)) > 0).ToList();
-        var tables = new Dictionary<string, List<PolicyRule>> { { "Master Sheet", rules }, { "Disabled Rules", disabled }, { "Active Rules", active }, { "Zero Hit Rules", zero }, { "Active Hit Rules", hit }, { "Source Any Rules", active.Where(r => Accept(r) && Source(r)).ToList() }, { "Destination Any Rules", active.Where(r => Accept(r) && Destination(r)).ToList() }, { "Service Any Rules", active.Where(r => Accept(r) && Service(r)).ToList() }, { "Profile None", active.Where(r => Accept(r) && Profile(r)).ToList() }, { "Logs None", active.Where(Logs).ToList() }, { "Tags None", active.Where(r => Accept(r) && Tags(r)).ToList() } };
-        var metrics = new Dictionary<string, int> { { "total_rules", rules.Count }, { "disabled_rules", disabled.Count }, { "active_rules", active.Count }, { "zero_hit_rules", zero.Count }, { "active_hit_rules", hit.Count }, { "source_any", tables["Source Any Rules"].Count }, { "destination_any", tables["Destination Any Rules"].Count }, { "service_any", tables["Service Any Rules"].Count }, { "profile_issue", tables["Profile None"].Count }, { "logs_none", tables["Logs None"].Count }, { "tags_none", tables["Tags None"].Count } };
+
+        var tables = new Dictionary<string, List<PolicyRule>>
+        {
+            { "Master Sheet", rules },
+            { "Disabled Rules", disabled },
+            { "Active Rules", active },
+            { "Zero Hit Rules", zero },
+            { "Active Hit Rules", hit },
+            { "Source Any Rules", active.Where(r => Accept(r) && Source(r)).ToList() },
+            { "Destination Any Rules", active.Where(r => Accept(r) && Destination(r)).ToList() },
+            { "Service Any Rules", active.Where(r => Accept(r) && Service(r)).ToList() },
+            { "Profile None", active.Where(r => Accept(r) && Profile(r)).ToList() },
+            { "Logs None", active.Where(Logs).ToList() },
+            { "Tags None", active.Where(r => Accept(r) && Tags(r)).ToList() }
+        };
+
+        var metrics = new Dictionary<string, int>
+        {
+            { "total_rules", rules.Count },
+            { "disabled_rules", disabled.Count },
+            { "active_rules", active.Count },
+            { "zero_hit_rules", zero.Count },
+            { "active_hit_rules", hit.Count },
+            { "source_any", tables["Source Any Rules"].Count },
+            { "destination_any", tables["Destination Any Rules"].Count },
+            { "service_any", tables["Service Any Rules"].Count },
+            { "profile_issue", tables["Profile None"].Count },
+            { "logs_none", tables["Logs None"].Count },
+            { "tags_none", tables["Tags None"].Count }
+        };
+
+        var adminRules = active.Where(r => Accept(r) && Admin.IsMatch(r.Get("Service"))).ToList();
+        var cleartextRules = active.Where(r => Accept(r) && Cleartext.IsMatch(r.Get("Service"))).ToList();
+        var valid = active.Where(r => Accept(r) && r.Get(srcField) != "" && !Eq(r.Get(srcField), "any") && !Eq(r.Get(srcField), "all") && r.Get(dstField) != "" && !Eq(r.Get(dstField), "any") && !Eq(r.Get(dstField), "all")).ToList();
+        var reverse = valid.GroupBy(r => (r.Get(srcField), r.Get(dstField), r.Get("Service"))).ToDictionary(g => g.Key, g => g.Select(r => r.Name).ToHashSet());
+        var bidirRules = zero.Where(r => reverse.TryGetValue((r.Get(dstField), r.Get(srcField), r.Get("Service")), out var names) && names.Any(n => n != r.Name)).ToList();
+        var undocRules = active.Where(r => Eq(r.Get("NIST Documented"), "no") || (!r.Fields.ContainsKey("NIST Documented") && r.Fields.ContainsKey("Description") && r.Get("Description") == "")).ToList();
+
         if (pa)
         {
-            tables["Admin Ports"] = active.Where(r => Accept(r) && Admin.IsMatch(r.Get("Service"))).ToList();
-            tables["Cleartext Protocols"] = active.Where(r => Accept(r) && Cleartext.IsMatch(r.Get("Service"))).ToList();
-            var valid = active.Where(r => Accept(r) && r.Get("Source Address") != "" && !Eq(r.Get("Source Address"), "any") && r.Get("Destination Address") != "" && !Eq(r.Get("Destination Address"), "any")).ToList();
-            var reverse = valid.GroupBy(r => (r.Get("Source Address"), r.Get("Destination Address"), r.Get("Service"))).ToDictionary(g => g.Key, g => g.Select(r => r.Name).ToHashSet());
-            tables["Bi-Directional Duplicates"] = zero.Where(r => reverse.TryGetValue((r.Get("Destination Address"), r.Get("Source Address"), r.Get("Service")), out var names) && names.Any(n => n != r.Name)).ToList();
+            tables["Admin Ports"] = adminRules;
+            tables["Cleartext Protocols"] = cleartextRules;
+            tables["Bi-Directional Duplicates"] = bidirRules;
             tables["NIST Violations"] = active.Where(r => Eq(r.Get("NIST Documented"), "no")).ToList();
             metrics["admin_ports"] = tables["Admin Ports"].Count;
             metrics["cleartext_ports"] = tables["Cleartext Protocols"].Count;
             metrics["bidirectional_rules"] = tables["Bi-Directional Duplicates"].Count;
             metrics["undocumented_rules"] = tables["NIST Violations"].Count;
         }
-        tables["Shadowed Rules"] = ShadowedRules(active, pa, token);
+        else
+        {
+            tables["Admin Ports"] = adminRules;
+            tables["Cleartext Protocols"] = cleartextRules;
+            tables["Bi-Directional Duplicates"] = bidirRules;
+            tables["Undocumented Rules"] = undocRules;
+        }
+
+        var shadowByMap = ShadowedByMap(active, pa, token);
+        tables["Shadowed Rules"] = active.Where(r => shadowByMap.ContainsKey(r.Position)).ToList();
         metrics["shadowed_rules"] = tables["Shadowed Rules"].Count;
+
+        // Enterprise Extended Security Tables
+        var quadAnyRules = active.Where(QuadAny).ToList();
+        var lateralDbRules = active.Where(r => Accept(r) && LateralAndDb.IsMatch(r.Get("Service"))).ToList();
+        var zoneAnyRules = active.Where(ZoneAny).ToList();
+        var negatedRules = active.Where(Negated).ToList();
+        var broadSubnetRules = active.Where(BroadSubnet).ToList();
+        var appBypassRules = active.Where(r => Accept(r) && ((pa && Eq(r.Get("Application"), "any")) || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all"))).ToList();
+
+        tables["Quad-Any Rules"] = quadAnyRules;
+        tables["Lateral & DB Ports"] = lateralDbRules;
+        tables["Zone Any Rules"] = zoneAnyRules;
+        tables["Negated Rules"] = negatedRules;
+        tables["Broad Subnet Rules"] = broadSubnetRules;
+        tables["App-ID Bypass"] = appBypassRules;
+
         var high = active.Where(High).ToList();
         var med = active.Where(Medium).ToList();
         var low = active.Where(r => !High(r) && !Medium(r)).ToList();
@@ -62,16 +138,442 @@ public static class ReviewEngine
         metrics["high_risk"] = high.Count;
         metrics["medium_risk"] = med.Count;
         metrics["low_risk"] = low.Count;
+
         var risk = rules.ToDictionary(r => r.Position, r => Disabled(r) ? "Disabled" : !Active(r) ? "Unknown status" : High(r) ? "High" : Medium(r) ? "Medium" : "Low");
-        var unknown = active.Count(r => !Zero(r) && Counter(Hit(r)) is null);
+
+        var missingCounters = active.Where(r => !Zero(r) && Counter(Hit(r)) is null).ToList();
+        var unknown = missingCounters.Count;
         if (unknown > 0)
             notes.Add($"Hit counters missing for {unknown} active rules; these were not labeled zero-hit.");
         if (active.Count + disabled.Count < rules.Count)
             notes.Add("Some policies have unrecognized status and were excluded from active-rule metrics.");
         notes.Add("Shadow checks require input in evaluation order within one rulebase. All exported selectors must be covered by one earlier terminal rule. Unresolved groups, absent optional selectors and inherited rule ordering require manual review.");
+
+        var bidirSet = bidirRules.Select(r => r.Position).ToHashSet();
+        var ruleFindings = BuildRuleFindings(rules, Disabled, Active, Accept, QuadAny, Source, Destination, Service, Profile, Logs, Tags, Zero, ZoneAny, Negated, BroadSubnet, shadowByMap, bidirSet);
+
         var report = new ReviewResult(site, input.Vendor, rules, metrics, tables, risk, notes, input.Nist, input.Cis);
-        return report with { Compliance = Compliance.Evaluate(report) };
+        var compliance = Compliance.Evaluate(report);
+        var alerts = BuildAlerts(report, active, missingCounters);
+        var scorecard = BuildScorecard(report, active, unknown);
+        return report with
+        {
+            Compliance = compliance,
+            Alerts = alerts,
+            Scorecard = scorecard,
+            RuleFindings = ruleFindings
+        };
     }
+
+    private static Dictionary<int, List<string>> BuildRuleFindings(
+        List<PolicyRule> rules,
+        Func<PolicyRule, bool> disabled,
+        Func<PolicyRule, bool> active,
+        Func<PolicyRule, bool> accept,
+        Func<PolicyRule, bool> quadAny,
+        Func<PolicyRule, bool> source,
+        Func<PolicyRule, bool> destination,
+        Func<PolicyRule, bool> service,
+        Func<PolicyRule, bool> profile,
+        Func<PolicyRule, bool> logs,
+        Func<PolicyRule, bool> tags,
+        Func<PolicyRule, bool> zero,
+        Func<PolicyRule, bool> zoneAny,
+        Func<PolicyRule, bool> negated,
+        Func<PolicyRule, bool> broadSubnet,
+        Dictionary<int, PolicyRule> shadowByMap,
+        HashSet<int> bidir)
+    {
+        var map = new Dictionary<int, List<string>>();
+        foreach (var r in rules)
+        {
+            var findings = new List<string>();
+            if (disabled(r))
+            {
+                findings.Add("[INFO] Policy is currently DISABLED. Verify whether this rule is obsolete and remove it during change maintenance.");
+                map[r.Position] = findings;
+                continue;
+            }
+            if (!active(r))
+            {
+                findings.Add("[WARNING] Unrecognized policy status value; verify export integrity.");
+                map[r.Position] = findings;
+                continue;
+            }
+            if (quadAny(r))
+                findings.Add("[CRITICAL] Quad-Any Permit Rule: Source, Destination, and Service are all unrestricted (any/all). Immediate segmentation required.");
+            if (accept(r) && source(r))
+                findings.Add("[HIGH] Unrestricted Source Address (any/all): Permits traffic from any IP address. Scope to explicit host/subnet objects.");
+            if (accept(r) && destination(r))
+                findings.Add("[HIGH] Unrestricted Destination Address (any/all): Permits traffic to any target IP without Layer-7 restriction.");
+            if (accept(r) && service(r))
+                findings.Add("[HIGH] Unrestricted Service / Ports: Permits all ports or unpinned application-default with Application = any.");
+            if (profile(r))
+                findings.Add("[HIGH] Missing Threat Inspection Profile: Permit policy lacks AV, IPS, Anti-Spyware, or Deep Inspection profiles.");
+            if (accept(r) && Cleartext.IsMatch(r.Get("Service")))
+                findings.Add($"[HIGH] Cleartext Protocol Permitted ({r.Get("Service")}): Unencrypted credentials/payloads exposed; migrate to TLS/SSH.");
+            if (accept(r) && LateralAndDb.IsMatch(r.Get("Service")))
+                findings.Add($"[HIGH] Infrastructure / Database / SMB Exposure ({r.Get("Service")}): High-risk lateral movement or database port permitted.");
+            if (accept(r) && Admin.IsMatch(r.Get("Service")))
+                findings.Add($"[MEDIUM] Administrative Port Permitted ({r.Get("Service")}): Restrict management traffic to bastion/jump hosts with MFA.");
+            if (zoneAny(r))
+                findings.Add("[MEDIUM] Any-Zone Selector: Source or Destination Zone is 'any'/'all', bypassing zone boundary enforcement.");
+            if (negated(r))
+                findings.Add("[MEDIUM] Negated Address Selector: Rule permits 'everything EXCEPT' the specified object, creating broad unintended access.");
+            if (broadSubnet(r))
+                findings.Add("[MEDIUM] Broad CIDR Supernet (< /16): Overly large network prefix used; narrow to specific VLAN/subnet CIDRs.");
+            if (shadowByMap.TryGetValue(r.Position, out var covering))
+            {
+                bool sameAction = accept(r) == accept(covering);
+                findings.Add(sameAction
+                    ? $"[MEDIUM] Redundant / Shadowed Policy: Completely covered by earlier rule #{covering.Position} '{covering.Name}' (Action: {covering.Get("Action")})."
+                    : $"[HIGH] Conflict Shadowing: Action '{r.Get("Action")}' is overridden by earlier rule #{covering.Position} '{covering.Name}' (Action: {covering.Get("Action")}).");
+            }
+            if (bidir.Contains(r.Position))
+                findings.Add("[MEDIUM] Bi-Directional Duplicate Candidate: Unused reverse-path rule mirrors an existing policy.");
+            if (zero(r))
+                findings.Add("[MEDIUM] Zero-Hit / Unused Policy: 0 matching sessions recorded; validate business need with rule owner.");
+            if (logs(r))
+                findings.Add("[MEDIUM] Session Logging Disabled: Enable log-at-session-end and SIEM log forwarding profile.");
+            if (accept(r) && tags(r))
+                findings.Add("[LOW] Missing Governance Tags: Assign zone/application/compliance tags for policy lifecycle management.");
+            if (Eq(r.Get("NIST Documented"), "no") || (r.Fields.ContainsKey("Description") && r.Get("Description") == ""))
+                findings.Add("[LOW] Missing Business Justification: Populate Description with change ticket ID, owner, and review date.");
+            if (findings.Count == 0)
+                findings.Add("No finding in the policy fields evaluated.");
+            map[r.Position] = findings;
+        }
+        return map;
+    }
+
+    private static List<SecurityAlert> BuildAlerts(ReviewResult report, List<PolicyRule> active, List<PolicyRule> missingCounters)
+    {
+        int unknownHits = missingCounters.Count;
+        bool pa = report.Vendor == FirewallVendor.PaloAlto;
+        var permit = active.Where(r => Eq(r.Get("Action"), "allow") || Eq(r.Get("Action"), "accept")).ToList();
+        string FormatRules(IEnumerable<PolicyRule> rows)
+        {
+            var list = rows.Select(r => $"#{r.Position} {r.Name}").ToList();
+            return list.Count == 0 ? "None" : list.Count <= 15 ? string.Join(", ", list) : string.Join(", ", list.Take(15)) + $" (+{list.Count - 15} more)";
+        }
+
+        var alerts = new List<SecurityAlert>();
+        void AddRuleAlert(string id, string severity, string category, string title, List<PolicyRule> flagged, string observation, string impact, string recommendation, string cli, string dataPoints, bool needsEvidence = false)
+        {
+            var status = flagged.Count > 0 ? "Triggered" : needsEvidence ? "Needs evidence" : "Pass";
+            alerts.Add(new(id, severity, category, title, status, flagged.Count, FormatRules(flagged), observation, impact, recommendation, cli, dataPoints));
+        }
+
+        var quad = report.Tables["Quad-Any Rules"];
+        AddRuleAlert("ALT-NET-001", "Critical", "Access scope", "Permit rule with broad source, destination and service", quad,
+            $"Rules matching broad source, destination and service checks: {quad.Count}.",
+            "The captured selectors may permit a wider range of connections than the rule owner intended.",
+            "Confirm the intended endpoints, zones and services with the owner before narrowing the rule.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Source Address, Destination Address, Service, Application, Action");
+
+        var srcAny = report.Tables["Source Any Rules"];
+        AddRuleAlert("ALT-NET-002", "High", "Access scope", "Any source address", srcAny,
+            $"Permit rules with a wildcard source address: {srcAny.Count}.",
+            "Source address alone does not limit which clients can match the rule.",
+            "Compare the allowed source range with the approved client networks and user constraints.",
+            pa ? "set cli config-output-format default -> configure -> show rulebase security" : "show full-configuration firewall policy",
+            pa ? "Source Address, Action" : "Source (srcaddr), Action");
+
+        var dstAny = report.Tables["Destination Any Rules"];
+        AddRuleAlert("ALT-NET-003", "High", "Access scope", "Any destination address", dstAny,
+            $"Permit rules matching the broad destination check: {dstAny.Count}.",
+            "Traffic can match destinations outside the intended server set within the rule’s other constraints.",
+            "Check the destination objects and application restrictions against the approved service.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            pa ? "Destination Address, Application, URL Category" : "Destination (dstaddr), Action");
+
+        var svcAny = report.Tables["Service Any Rules"];
+        AddRuleAlert("ALT-NET-004", "High", "Access scope", "Broad service selector", svcAny,
+            $"Permit rules matching the broad service check: {svcAny.Count}.",
+            "A broad service selector can admit services beyond those required by the application.",
+            "Document the required applications and service ports, then compare them with the rule.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Service, Application, Action");
+
+        var admin = report.Tables["Admin Ports"];
+        AddRuleAlert("ALT-NET-005", "High", "Service exposure", "Administrative service permitted", admin,
+            $"Permit rules referencing management services or associated ports: {admin.Count}.",
+            "Management services can be reachable from unintended clients when source and zone restrictions are too broad.",
+            "Check the source networks, bastion hosts and authentication controls for each match.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Service (22, 3389, 5900, 5985, 5986, 8443, ssh, rdp, winrm, vnc)");
+
+        var latDb = report.Tables["Lateral & DB Ports"];
+        AddRuleAlert("ALT-NET-006", "High", "Service exposure", "Database or infrastructure service permitted", latDb,
+            $"Permit rules referencing database, file-sharing or infrastructure services: {latDb.Count}.",
+            "Access from an unintended network can expose data or administrative interfaces.",
+            "Verify the initiating application, destination server and approved service for each rule.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Service (SMB/445, RPC/135, NetBIOS, LDAP/389, MSSQL, MySQL, PostgreSQL, Oracle, Redis, NFS)");
+
+        var zoneAny = report.Tables["Zone Any Rules"];
+        AddRuleAlert("ALT-NET-007", "High", "Access scope", "Wildcard zone or interface", zoneAny,
+            $"Permit rules with a wildcard zone or interface: {zoneAny.Count}.",
+            "The rule can match additional traffic as interfaces or zone memberships change.",
+            "Confirm which ingress and egress zones the application needs.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            pa ? "Source Zone, Destination Zone" : "From (srcintf), To (dstintf)");
+
+        var negated = report.Tables["Negated Rules"];
+        AddRuleAlert("ALT-NET-008", "High", "Access scope", "Negated address match", negated,
+            $"Permit rules that invert an address match: {negated.Count}.",
+            "Excluding an address object can leave a broader matching set than listing the intended networks.",
+            "Check the excluded members and the other selectors against the intended traffic.",
+            pa ? "configure -> show rulebase security" : "show full-configuration firewall policy",
+            "Negate Source (srcaddr-negate), Negate Destination (dstaddr-negate)");
+
+        var profNone = report.Tables["Profile None"];
+        var profUnknown = permit.Any(r => Eq(r.Get(pa ? "Profile" : "Security Profiles"), "unknown"));
+        AddRuleAlert("ALT-THR-001", "High", "Traffic inspection", "Inspection profile missing or excluded", profNone,
+            $"Permit rules matching the missing profile or no-inspection check: {profNone.Count}.",
+            "Some permitted traffic may lack the inspection expected for that application.",
+            "Check the effective profile group and the reason for any inspection exception.",
+            pa ? "configure -> show rulebase security" : "show full-configuration firewall policy",
+            pa ? "Profile (profile-setting)" : "Security Profiles (utm-status, av-profile, ips-sensor, webfilter-profile)",
+            profUnknown);
+
+        var clear = report.Tables["Cleartext Protocols"];
+        AddRuleAlert("ALT-THR-002", "High", "Service exposure", "Potential cleartext service", clear,
+            $"Permit rules referencing services or ports associated with cleartext traffic: {clear.Count}.",
+            "Port and service names alone cannot establish whether a session used encryption.",
+            "Verify the protocol version and encryption in traffic evidence before changing the rule.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Service (http, ftp, telnet, tftp, pop3, imap, snmp, ports 21, 23, 69, 80, 110, 143, 161)");
+
+        var appBypass = report.Tables["App-ID Bypass"];
+        AddRuleAlert("ALT-THR-003", "Medium", "Traffic inspection", "Broad application or service match", appBypass,
+            $"Permit rules with a wildcard application or service: {appBypass.Count}.",
+            "The exported selectors may permit applications beyond the intended set.",
+            "Review the allowed applications, service objects and any application-control profile.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Application, Service");
+
+        var shadow = report.Tables["Shadowed Rules"];
+        AddRuleAlert("ALT-HYG-001", "Medium", "Rule lifecycle", "Possible rule shadowing", shadow,
+            $"Rules whose exported selectors are covered by an earlier terminal rule: {shadow.Count}.",
+            "An earlier match can change the effective action or prevent a later rule from matching.",
+            "Verify the rulebase scope, evaluation order and resolved objects on the target firewall.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Evaluation order, Zones, Source, Destination, Service, Application, Action");
+
+        var bidir = report.Tables["Bi-Directional Duplicates"];
+        AddRuleAlert("ALT-HYG-002", "Medium", "Rule lifecycle", "Zero-hit reverse-direction candidate", bidir,
+            $"Zero-hit rules with a reverse address match and the same service: {bidir.Count}.",
+            "A reverse rule can authorize new sessions in the opposite direction.",
+            "Confirm whether reverse initiation is required and check the counter observation period.",
+            pa ? "show rule-hit-count vsys vsys-name vsys1 rule-base security rules all" : "diagnose firewall iprope show 100004",
+            "Source, Destination, Service, Hit Count");
+
+        var zero = report.Tables["Zero Hit Rules"];
+        AddRuleAlert("ALT-HYG-003", "Medium", "Rule lifecycle", "Active rule with zero recorded hits", zero,
+            unknownHits > 0 ? $"{zero.Count} zero-hit rule(s) identified ({unknownHits} active rules missing hit counter telemetry)." : $"{zero.Count} active rule(s) have 0 recorded hits.",
+            "A zero counter can reflect a recent reset or infrequent traffic.",
+            "Check the collection window, counter resets and business owner before retiring a rule.",
+            pa ? "show rule-hit-count vsys vsys-name vsys1 rule-base security rules all" : "diagnose firewall iprope show 100004",
+            pa ? "Rule Usage Hit Count, Last Hit Date" : "Hit Count",
+            unknownHits > 0 && zero.Count == 0);
+
+        var undoc = pa ? report.Tables["NIST Violations"] : report.Tables["Undocumented Rules"];
+        var undocMissing = active.All(r => !r.Fields.ContainsKey("NIST Documented") && !r.Fields.ContainsKey("Description"));
+        AddRuleAlert("ALT-HYG-004", "Medium", "Rule lifecycle", "Rule documentation missing", undoc,
+            $"Rules flagged by the description or documentation field: {undoc.Count}.",
+            "Reviewers may lack the business context to approve continued access.",
+            "Record the owner, business purpose and change reference where available.",
+            pa ? "configure -> show rulebase security" : "show full-configuration firewall policy",
+            "Description / Comments / NIST Documented",
+            undocMissing);
+
+        var broad = report.Tables["Broad Subnet Rules"];
+        AddRuleAlert("ALT-HYG-005", "Low", "Access scope", "Broad network prefix", broad,
+            $"Permit rules with a source or destination prefix shorter than /16: {broad.Count}.",
+            "A broad prefix may include networks outside the intended scope.",
+            "Confirm the address family, prefix and intended networks with the rule owner.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Source Address, Destination Address CIDR prefixes");
+
+        var logsNone = report.Tables["Logs None"];
+        var logsUnknown = active.Any(r => Eq(r.Get(pa ? "Options" : "Log"), "unknown"));
+        AddRuleAlert("ALT-LOG-001", "Medium", "Logging", "Limited policy logging evidence", logsNone,
+            $"Rules matching the logging check for the exported vendor fields: {logsNone.Count}.",
+            "Limited session records can make it harder to trace connections during a review.",
+            "Verify session logging and forwarding separately against the intended logging policy.",
+            pa ? "configure -> show shared log-settings" : "show full-configuration log syslogd setting",
+            pa ? "Options (log-setting, log-end)" : "Log (logtraffic)",
+            logsUnknown);
+
+        // Device Hardening & Control Plane Alert
+        var cisFails = report.Cis?.Where(kv => kv.Value.Status == "Fail").Select(kv => $"{kv.Value.Desc} ({kv.Value.Value})").ToList() ?? [];
+        var cisUnknowns = report.Cis is not { Count: > 0 } || report.Cis.Values.Any(v => v.Status == "Unknown");
+        if (report.Nist?.GetValueOrDefault("insecure_mgt_profiles") is IEnumerable<string> badMgmt)
+        {
+            var badList = badMgmt.ToList();
+            if (badList.Count > 0)
+                cisFails.Add("Cleartext Management Profiles: " + string.Join(", ", badList));
+        }
+        if (report.Nist?.TryGetValue("default_deny_enforced", out var defDeny) == true && defDeny is false)
+            cisFails.Add("Explicit Default-Deny Cleanup Policy Not Enforced");
+        if (report.Nist?.TryGetValue("snmp_security", out var snmp) == true && snmp?.ToString()?.StartsWith("Fail", StringComparison.OrdinalIgnoreCase) == true)
+            cisFails.Add(snmp.ToString()!);
+
+        alerts.Add(new(
+            "ALT-DEV-001",
+            "High",
+            "Device hardening",
+            "Device configuration baseline",
+            cisFails.Count > 0 ? "Triggered" : cisUnknowns ? "Needs evidence" : "Pass",
+            cisFails.Count,
+            cisFails.Count > 0 ? string.Join("; ", cisFails) : cisUnknowns ? "Device configuration sections not captured in policy table" : "All captured device hardening checks passed",
+            cisFails.Count > 0 ? $"{cisFails.Count} device control-plane hardening issue(s) detected: {string.Join("; ", cisFails)}." : cisUnknowns ? "Device management, password policy, and zone protection settings require full CLI configuration backup." : "Idle timeout, login banner, password complexity, management ACLs, and zone protection meet baseline.",
+            "Weak management plane settings expose the firewall appliance itself to administrative takeover, brute-force, or DoS exhaustion.",
+            "Enforce <=10m idle timeout, >=12-char password complexity, legal login banner, trusted-host management ACLs, disable HTTP/Telnet, enforce SNMPv3, and enable Untrust Zone/DoS flood protection.",
+            pa ? "configure -> show mgt-config / show network profiles interface-management-profile / show zone" : "show full-configuration system global / system password-policy / system admin / system interface / firewall DoS-policy",
+            "mgt-config / system global, password-policy, system admin trusthosts, interface-management-profile, zone-protection / DoS-policy"));
+
+        var disabled = report.Tables["Disabled Rules"];
+        AddRuleAlert("ALT-HYG-006", "Low", "Rule lifecycle", "Disabled rule retained in configuration", disabled,
+            $"Disabled policies retained in the imported rulebase: {disabled.Count}.",
+            "A retained rule may still have an approved rollback or seasonal purpose.",
+            "Confirm the owner and retention reason before scheduling removal.",
+            pa ? "show running security-policy" : "show full-configuration firewall policy",
+            "Policy name, disabled flag or status, rule position");
+
+        alerts.Add(new("ALT-EVD-001", "Medium", "Evidence quality", "Rule usage counter unavailable",
+            unknownHits > 0 ? "Needs evidence" : "Pass", unknownHits, FormatRules(missingCounters),
+            $"Active policies without an interpretable usage counter: {unknownHits}.",
+            "Usage-based cleanup decisions need a counter and an observation window.",
+            "Collect scoped rule usage with the capture time and counter reset history.",
+            pa ? "show rule-hit-count vsys vsys-name vsys1 rule-base security rules all" : "Export policy hit counters for the relevant VDOM.",
+            "Rule identifier and scope, hit count, collection time and last reset"));
+
+        return alerts.OrderBy(alert => alert.Status switch { "Triggered" => 0, "Needs evidence" => 1, _ => 2 })
+            .ThenBy(alert => alert.Severity switch { "Critical" => 0, "High" => 1, "Medium" => 2, _ => 3 })
+            .ThenBy(alert => alert.Id, StringComparer.Ordinal).ToList();
+    }
+
+    private static AuditScorecard BuildScorecard(ReviewResult report, List<PolicyRule> active, int unknownHits)
+    {
+        bool pa = report.Vendor == FirewallVendor.PaloAlto;
+        int n = Math.Max(1, active.Count);
+        var permitCount = Math.Max(1, active.Count(r => Eq(r.Get("Action"), "allow") || Eq(r.Get("Action"), "accept")));
+
+        int quadCount = report.Tables["Quad-Any Rules"].Count;
+        int srcAny = report.Metrics["source_any"];
+        int dstAny = report.Metrics["destination_any"];
+        int svcAny = report.Metrics["service_any"];
+        int adminCount = report.Tables["Admin Ports"].Count;
+        int latDbCount = report.Tables["Lateral & DB Ports"].Count;
+        int zoneAnyCount = report.Tables["Zone Any Rules"].Count;
+        int negCount = report.Tables["Negated Rules"].Count;
+
+        // 1. Least Privilege Score (0-100)
+        double lpPenalty =
+            quadCount * 22.0 +
+            (srcAny * 25.0 / permitCount) + Math.Min(15, srcAny * 4) +
+            (dstAny * 25.0 / permitCount) + Math.Min(15, dstAny * 4) +
+            (svcAny * 20.0 / permitCount) + Math.Min(12, svcAny * 4) +
+            Math.Min(18, adminCount * 7) +
+            Math.Min(20, latDbCount * 10) +
+            Math.Min(12, zoneAnyCount * 4) +
+            Math.Min(12, negCount * 6);
+        int leastPrivilegeScore = (int)Math.Clamp(Math.Round(100 - lpPenalty), 0, 100);
+
+        // 2. Threat Prevention Score (0-100)
+        int profNone = report.Metrics["profile_issue"];
+        int cleartext = report.Tables["Cleartext Protocols"].Count;
+        int appBypass = report.Tables["App-ID Bypass"].Count;
+        double tpPenalty =
+            (profNone * 55.0 / permitCount) + Math.Min(25, profNone * 8) +
+            Math.Min(35, cleartext * 15) +
+            (appBypass * 15.0 / permitCount);
+        int threatPreventionScore = (int)Math.Clamp(Math.Round(100 - tpPenalty), 0, 100);
+
+        // 3. Policy Hygiene Score (0-100)
+        int shadowed = report.Metrics["shadowed_rules"];
+        int bidir = report.Tables["Bi-Directional Duplicates"].Count;
+        int zero = report.Metrics["zero_hit_rules"];
+        int undoc = (pa ? report.Tables["NIST Violations"] : report.Tables["Undocumented Rules"]).Count;
+        int tagsNone = report.Metrics["tags_none"];
+        double hygPenalty =
+            Math.Min(30, shadowed * 8) +
+            Math.Min(20, bidir * 6) +
+            (zero * 25.0 / n) + Math.Min(15, zero * 4) +
+            (undoc * 20.0 / n) +
+            (tagsNone * 10.0 / n);
+        int policyHygieneScore = (int)Math.Clamp(Math.Round(100 - hygPenalty), 0, 100);
+
+        // 4. Logging & Visibility Score (0-100)
+        int logsNone = report.Metrics["logs_none"];
+        double logPenalty = (logsNone * 75.0 / n) + Math.Min(25, logsNone * 8);
+        int loggingScore = (int)Math.Clamp(Math.Round(100 - logPenalty), 0, 100);
+
+        // 5. Device Hardening Score (0-100)
+        int deviceHardeningScore = 60;
+        bool hasDeviceConfig = report.HasDeviceHardeningEvidence;
+        if (hasDeviceConfig)
+        {
+            double devScore = 100;
+            foreach (var (key, check) in report.Cis!)
+            {
+                if (check.Status == "Fail")
+                    devScore -= key is "mgmt_acls" or "pwd_complexity" ? 22 : 16;
+                else if (check.Status == "Unknown")
+                    devScore -= 6;
+            }
+            if (report.Nist?.GetValueOrDefault("insecure_mgt_profiles") is IEnumerable<string> badMgmt && badMgmt.Any())
+                devScore -= 20;
+            if (report.Nist?.TryGetValue("default_deny_enforced", out var dd) == true && dd is false)
+                devScore -= 15;
+            if (report.Nist?.TryGetValue("snmp_security", out var snmp) == true && snmp?.ToString()?.StartsWith("Fail", StringComparison.OrdinalIgnoreCase) == true)
+                devScore -= 15;
+            deviceHardeningScore = (int)Math.Clamp(Math.Round(devScore), 0, 100);
+        }
+
+        // 6. Evidence Completeness Score (0-100%)
+        int evidenceScore = 25; // Base rulebase loaded
+        if (unknownHits == 0 && active.Count > 0)
+            evidenceScore += 20;
+        else if (unknownHits < active.Count)
+            evidenceScore += 10;
+        var profCol = pa ? "Profile" : "Security Profiles";
+        var logCol = pa ? "Options" : "Log";
+        if (active.All(r => r.Fields.ContainsKey(profCol) && !Eq(r.Get(profCol), "unknown") && r.Fields.ContainsKey(logCol) && !Eq(r.Get(logCol), "unknown")))
+            evidenceScore += 20;
+        if (active.Any(r => Eq(r.Get("NIST Documented"), "yes", "no") || (r.Fields.ContainsKey("Description") && !Eq(r.Get("Description"), "unknown"))))
+            evidenceScore += 15;
+        if (hasDeviceConfig)
+            evidenceScore += 20;
+        evidenceScore = Math.Clamp(evidenceScore, 0, 100);
+
+        // Weighted Overall Score
+        double weighted = hasDeviceConfig
+            ? (leastPrivilegeScore * 0.30) + (threatPreventionScore * 0.25) + (policyHygieneScore * 0.15) + (loggingScore * 0.15) + (deviceHardeningScore * 0.15)
+            : (leastPrivilegeScore * 0.35) + (threatPreventionScore * 0.30) + (policyHygieneScore * 0.18) + (loggingScore * 0.17);
+
+        int overallScore = (int)Math.Clamp(Math.Round(weighted), 0, 100);
+        if (quadCount > 0 && profNone > 0)
+            overallScore = Math.Min(overallScore, 58);
+
+        var (grade, rating, color) = overallScore switch
+        {
+            >= 90 => ("A", "Enterprise Hardened", "#10B981"),
+            >= 80 => ("B", "Good Security Posture", "#3B82F6"),
+            >= 65 => ("C", "Moderate Risk Exposure", "#F59E0B"),
+            >= 50 => ("D", "High Risk Exposure", "#F97316"),
+            _ => ("F", "Critical Risk Exposure", "#EF4444")
+        };
+
+        var summary = $"Grade {grade} ({overallScore}/100 — {rating}) · Least Privilege {leastPrivilegeScore}% · Threat Inspection {threatPreventionScore}% · Policy Hygiene {policyHygieneScore}% · Logging {loggingScore}% · Device Hardening {(hasDeviceConfig ? deviceHardeningScore + "%" : "Needs Config")} · Evidence Confidence {evidenceScore}%";
+        return new(overallScore, grade, rating, color, leastPrivilegeScore, threatPreventionScore, policyHygieneScore, loggingScore, deviceHardeningScore, evidenceScore, summary);
+    }
+
+    private static bool Eq(string x, params string[] values) => values.Any(v => x.Trim().Equals(v, StringComparison.OrdinalIgnoreCase));
+
     private static HashSet<string> Members(string value) => value.Trim('[', ']').Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(v => v.Trim('"', '\'')).ToHashSet(StringComparer.Ordinal);
     private static bool Covers(string prior, string current, bool address)
     {
@@ -85,7 +587,7 @@ public static class ReviewEngine
             return false;
         return second.All(v => first.Contains(v) || (address && Network.TryParse(v) is { } subnet && first.Any(p => Network.TryParse(p) is { } net && net.Contains(subnet))));
     }
-    public static List<PolicyRule> ShadowedRules(IReadOnlyList<PolicyRule> rules, bool paloAlto, CancellationToken token = default)
+    private static Dictionary<int, PolicyRule> ShadowedByMap(IReadOnlyList<PolicyRule> rules, bool paloAlto, CancellationToken token = default)
     {
         string[] required = paloAlto
             ? ["Source Zone", "Source Address", "Destination Zone", "Destination Address", "Application", "Service", "URL Category"]
@@ -93,10 +595,10 @@ public static class ReviewEngine
         string[] optional = ["Source User", "User", "Schedule", "Source HIP", "Destination HIP", "Target", "Rule Type", "VDOM", "Device Group", "Rulebase", "VSYS"];
         string[] negate = ["Negate Source", "Negate Destination", "negate-source", "negate-destination"];
         string[] terminal = ["allow", "accept", "deny", "drop", "reject", "reset-client", "reset-server", "reset-both"];
-        bool Eligible(PolicyRule r) => terminal.Any(a => Eq(r.Get("Action"), a)) && !Truth(r.Get("Disabled"))
-            && !Truth(r.Get("Unsupported Constraints")) && !Truth(r.Get("Status")) && !negate.Any(c => r.Get(c).Length > 0 && !Eq(r.Get(c), "no") && !Eq(r.Get(c), "false"))
+        bool Eligible(PolicyRule r) => terminal.Any(a => Eq(r.Get("Action"), a)) && !IsDisabledValue(r.Get("Disabled"))
+            && !IsTruthyFlag(r.Get("Unsupported Constraints")) && !IsDisabledValue(r.Get("Status")) && !negate.Any(c => r.Get(c).Length > 0 && !Eq(r.Get(c), "no") && !Eq(r.Get(c), "false"))
             && required.All(c => r.Fields.ContainsKey(c) && r.Get(c).Length > 0);
-        var found = new List<PolicyRule>();
+        var found = new Dictionary<int, PolicyRule>();
         for (int i = 0; i < rules.Count; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -111,14 +613,18 @@ public static class ReviewEngine
                     continue;
                 if (!required.All(c => Covers(prior.Get(c), current.Get(c), c is "Source" or "Destination" or "Source Address" or "Destination Address")))
                     continue;
-                // Conservative equality avoids treating schedules and context names as wildcards.
                 if (!optional.All(c => prior.Get(c) == current.Get(c)))
                     continue;
-                found.Add(current);
+                found[current.Position] = prior;
                 break;
             }
         }
         return found;
+    }
+    public static List<PolicyRule> ShadowedRules(IReadOnlyList<PolicyRule> rules, bool paloAlto, CancellationToken token = default)
+    {
+        var map = ShadowedByMap(rules, paloAlto, token);
+        return rules.Where(r => map.ContainsKey(r.Position)).ToList();
     }
     public static List<PolicyRule> AddressOverlapCandidates(IReadOnlyList<PolicyRule> rules, string column, CancellationToken token = default)
     {

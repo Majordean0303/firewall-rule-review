@@ -137,7 +137,8 @@ if ($buildWin) {
         sha256 = (Get-FileHash $setupGen -Algorithm SHA256).Hash.ToLowerInvariant()
         fileSizeBytes = (Get-Item $setupGen).Length
     }
-    $manifest | ConvertTo-Json | Set-Content (Join-Path $DistDir "update_manifest.json") -Encoding utf8
+    # UTF-8 without BOM so any JSON client can read the manifest.
+    [System.IO.File]::WriteAllText((Join-Path $DistDir "update_manifest.json"), ($manifest | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
     Add-Result "Update manifest" (Join-Path $DistDir "update_manifest.json")
 }
 

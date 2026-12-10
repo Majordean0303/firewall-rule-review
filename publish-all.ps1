@@ -93,7 +93,7 @@ function Publish-Rid([string]$Rid) {
     & $DotNet publish $ProjectFile -c $Configuration -r $Rid --self-contained true `
         /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true `
         /p:SatelliteResourceLanguages=en /p:DebugType=none /p:DebugSymbols=false /p:IncludeSourceRevisionId=false `
-        /p:Version=$Version
+        /p:Version=$Version | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Build failed for $Rid" }
     return $publishOut
 }

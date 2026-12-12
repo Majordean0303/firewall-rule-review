@@ -2,6 +2,21 @@
 
 Changes for Firewall Rule Review are tracked independently from the other network applications.
 
+## [Unreleased]
+
+### Changed
+- Import problems now appear in a notice bar above the review, saying what went wrong and what to do next, with a link to the Evidence guide. A successful import confirms the rule count, file and vendor, and lists any import notes.
+- CSV and XLSX imports skip rows they cannot read instead of rejecting the whole file. The notice and every report list the skipped rows by line number.
+- Only name, source, destination, service and action (plus Status for Fortinet) are required columns. Other columns missing from an export are recorded as unknown, and the checks that need them show **Needs evidence**.
+- Semicolon- and tab-delimited CSV files are read. Blank or repeated headers are renamed with a note, and empty trailing columns are ignored.
+- Files that are open in Excel or another program can be read.
+- A cut-off or hand-edited FortiOS capture no longer stops the import. Complete policies are reviewed, incomplete ones are left out with a note, and quoted values that span several lines are read correctly.
+- PAN-OS XML and set-format captures, older .xls workbooks and damaged workbooks are recognised, with instructions for getting a file the app can read.
+
+### Added
+- **Reload** button and F5 to read the last file again after changing the vendor or site name.
+- Drag a file onto the Policy review page to open it, or press Ctrl+O.
+
 ## [2.1.0] - 2026-12-10
 
 ### Added

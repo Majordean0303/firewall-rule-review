@@ -44,6 +44,7 @@ public static class PanosParser
         var stack = new Stack<Node>();
         stack.Push(root);
         var notes = new List<string>();
+        var warnings = new List<string>();
         foreach (var rawLine in raw.Split('\n'))
         {
             token.ThrowIfCancellationRequested();
@@ -87,7 +88,7 @@ public static class PanosParser
             }
         }
         if (stack.Count > 1)
-            notes.Add("Configuration contains unclosed braces; verify the complete export.");
+            warnings.Add("The capture ends with unclosed braces, so it may be cut off. Rules after the cut are missing; capture the complete configuration and select Reload.");
         var rules = new Dictionary<string, Node>();
         int decryptionCount = 0;
         int natCount = 0;
@@ -98,7 +99,7 @@ public static class PanosParser
                     if (value is Node data)
                     {
                         if (rules.ContainsKey(name))
-                            notes.Add($"Repeated rule name '{name}' across configuration contexts; last occurrence retained.");
+                            warnings.Add($"Rule name '{name}' appears in more than one configuration context; only the last one is reviewed.");
                         rules[name] = data;
                     }
             if (key == "decryption" && node.GetValueOrDefault("rules") is Node decRules)
@@ -256,7 +257,7 @@ public static class PanosParser
             }
         }
         if (rows.Count == 0)
-            throw new InvalidDataException("No Palo Alto security rules found. Supply the complete brace-format security rule export.");
-        return new(FirewallVendor.PaloAlto, rows, notes, nist, cis);
+            throw new InvalidDataException("No Palo Alto security rules were found in this text. Capture the complete brace-format configuration (it must include rulebase › security › rules), or choose Fortinet if this is a FortiOS file. Policy review › Evidence guide lists the commands.");
+        return new(FirewallVendor.PaloAlto, rows, notes, nist, cis) { ImportWarnings = warnings };
     }
 }

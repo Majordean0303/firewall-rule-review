@@ -5,7 +5,7 @@
              x:Class="FirewallReview.Desktop.Views.WorkbenchView"
              x:DataType="vm:MainViewModel">
 
-    <Grid RowDefinitions="Auto,Auto,*" Margin="24,16,24,16">
+    <Grid Name="DropRoot" RowDefinitions="Auto,Auto,Auto,*" Margin="24,16,24,16" DragDrop.AllowDrop="True" Background="Transparent">
         <!-- Header Bar -->
         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
             <StackPanel Spacing="4" VerticalAlignment="Center">
@@ -18,7 +18,15 @@
                          AutomationProperties.Name="Site name for import" ToolTip.Tip="Site name for the next import"/>
                 <ComboBox ItemsSource="{Binding VendorOptions}" SelectedIndex="{Binding VendorIndex}"
                           Width="128" Margin="0,0,8,0" AutomationProperties.Name="Import vendor"/>
-                <Button Classes="accent" Click="OpenPolicies" IsEnabled="{Binding !IsBusy}" Cursor="Hand">
+                <Button Click="ReloadPolicies" IsEnabled="{Binding CanReload}" Cursor="Hand" Margin="0,0,8,0"
+                        ToolTip.Tip="{Binding ReloadTip}" AutomationProperties.Name="Reload the last file">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <ui:SymbolIcon Symbol="Refresh" FontSize="14"/>
+                        <TextBlock Text="Reload" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button Classes="accent" Click="OpenPolicies" IsEnabled="{Binding !IsBusy}" Cursor="Hand"
+                        ToolTip.Tip="Open a policy export or configuration (Ctrl+O). You can also drop a file anywhere on this page.">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <ui:SymbolIcon Symbol="Folder" FontSize="14"/>
                         <TextBlock Text="Open evidence…" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -27,8 +35,20 @@
             </WrapPanel>
         </Grid>
 
+        <!-- Import result or failure: what happened and what to do next -->
+        <ui:InfoBar Grid.Row="1" Name="NoticeBar" Margin="0,0,0,12"
+                    IsOpen="{Binding IsNoticeOpen, Mode=TwoWay}"
+                    Severity="{Binding NoticeSeverity}"
+                    Title="{Binding NoticeTitle}"
+                    Message="{Binding NoticeMessage}"
+                    IsClosable="True">
+            <ui:InfoBar.ActionButton>
+                <Button Content="Open evidence guide" Command="{Binding OpenEvidenceGuideCommand}" IsVisible="{Binding NoticeShowsGuide}"/>
+            </ui:InfoBar.ActionButton>
+        </ui:InfoBar>
+
         <!-- 5-Metric Summary Strip -->
-        <Border Grid.Row="1" Classes="strip" IsVisible="{Binding HasReport}">
+        <Border Grid.Row="2" Classes="strip" IsVisible="{Binding HasReport}">
             <UniformGrid Columns="5">
                 <StackPanel Spacing="2" Margin="12,0">
                     <TextBlock Classes="secondary" Text="Review score"/>
@@ -54,7 +74,7 @@
         </Border>
 
         <!-- 5-Tab Workspace -->
-        <TabControl Grid.Row="2" Classes="workspace" Name="ReviewTabs" SelectedIndex="{Binding ActiveWorkbenchTabIndex}">
+        <TabControl Grid.Row="3" Classes="workspace" Name="ReviewTabs" SelectedIndex="{Binding ActiveWorkbenchTabIndex}">
             <TabItem Header="Rules">
                 <Grid ColumnDefinitions="2*,8,*" Margin="0,12,0,0">
                     <Grid RowDefinitions="Auto,*,Auto">
@@ -369,5 +389,19 @@
                 </Grid>
             </TabItem>
         </TabControl>
+
+        <!-- Shown while a file is dragged over the page -->
+        <Border Name="DropOverlay" Grid.Row="0" Grid.RowSpan="4" IsVisible="False" IsHitTestVisible="False"
+                CornerRadius="8" Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Opacity="0.97">
+            <Panel>
+                <Rectangle Stroke="{DynamicResource AccentFillColorDefaultBrush}" StrokeThickness="2" StrokeDashArray="6,4"
+                           RadiusX="8" RadiusY="8"/>
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8">
+                    <ui:SymbolIcon Symbol="Download" FontSize="32" HorizontalAlignment="Center" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+                    <TextBlock Text="Drop to review this file" Classes="sectionTitle" HorizontalAlignment="Center"/>
+                    <TextBlock Text="CSV or XLSX policy export, PAN-OS brace-format capture or FortiOS configuration" Classes="secondary" HorizontalAlignment="Center"/>
+                </StackPanel>
+            </Panel>
+        </Border>
     </Grid>
 </UserControl>

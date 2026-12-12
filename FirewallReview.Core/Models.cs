@@ -99,7 +99,15 @@ public sealed record PolicyInput(
     List<PolicyRule> Rules,
     List<string> CoverageNotes,
     Dictionary<string, object?>? Nist = null,
-    Dictionary<string, CisCheck>? Cis = null);
+    Dictionary<string, CisCheck>? Cis = null)
+{
+    /// <summary>
+    /// Problems found while reading the file that did not stop the import: skipped rows,
+    /// renamed headers, columns the export did not contain, or an incomplete capture.
+    /// They are also carried into the review's coverage notes so every report records them.
+    /// </summary>
+    public List<string> ImportWarnings { get; init; } = [];
+}
 
 public sealed record ReviewResult(
     string Site,

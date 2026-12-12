@@ -66,6 +66,7 @@ public class ScreenshotTests
         {
             window.Show();
             await model.LoadAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "palo.csv"));
+            model.IsNoticeOpen = false; // README shots show the review itself, not the import confirmation
             about.ToggleChangelogCommand.Execute(null);
 
             foreach (var (themeIndex, suffix) in new[] { (1, "dark"), (2, "light") })

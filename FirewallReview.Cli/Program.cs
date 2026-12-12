@@ -3,6 +3,8 @@ if (args.Length == 0 || args[0] is "--help" or "-h") { Console.WriteLine("Usage:
 try
 {
     var input = await PolicyReader.ReadAsync(args[0]);
+    foreach (var warning in input.ImportWarnings)
+        Console.Error.WriteLine("Import note: " + warning);
     var report = ReviewEngine.Analyze(input, args.Length > 2 ? args[2] : "Firewall review");
     if (args.Length < 2)
         Console.WriteLine(WorkbookExport.Json(report));

@@ -200,9 +200,32 @@ public partial class MainWindow : Window
         // collapsed only by the user via the hamburger button (no width-driven collapse).
     }
 
+    // Keyboard shortcuts leave the current review tab alone when the workbench is already showing.
+    private void ShowWorkbench()
+    {
+        if (!ReferenceEquals(RootNavigation.Content, _workbenchView))
+            NavigateByTag("Workbench");
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.Handled)
+            return;
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.O)
+        {
+            ShowWorkbench();
+            _ = _workbenchView.OpenEvidenceAsync();
+            e.Handled = true;
+            return;
+        }
+        if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.F5)
+        {
+            ShowWorkbench();
+            _ = _workbenchView.ReloadAsync();
+            e.Handled = true;
+            return;
+        }
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             if (e.Key is Key.OemPlus or Key.Add)

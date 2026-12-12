@@ -8,6 +8,7 @@ using FirewallReview.Core;
 using FirewallReview.Desktop.Services;
 using FirewallReview.Desktop.ViewModels;
 using FluentAvalonia.UI.Controls;
+using System.IO;
 
 namespace FirewallReview.Desktop;
 
@@ -269,6 +270,54 @@ public partial class MainViewModel : UiOperation
     [RelayCommand] private void ResetZoom() => _appState.SetUiScale(0);
 
     public bool HasReport => _result is not null;
+
+    // ---- Notice bar: import results and failures ----------------------------------------
+
+    private string? _lastPath;
+    [ObservableProperty] private bool isNoticeOpen;
+    [ObservableProperty] private string noticeTitle = "";
+    [ObservableProperty] private string noticeMessage = "";
+    [ObservableProperty] private InfoBarSeverity noticeSeverity = InfoBarSeverity.Informational;
+    [ObservableProperty] private bool noticeShowsGuide;
+
+    public bool CanReload => _lastPath is not null && !IsBusy;
+    public string ReloadTip => _lastPath is null
+        ? "Open a file first. Reload then reads it again with the current vendor and site name (F5)."
+        : $"Read {Path.GetFileName(_lastPath)} again with the current vendor and site name (F5)";
+
+    protected override void OnBusyChanged() => OnPropertyChanged(nameof(CanReload));
+
+    public void ShowNotice(InfoBarSeverity severity, string title, string message, bool showGuide = false)
+    {
+        NoticeSeverity = severity;
+        NoticeTitle = title;
+        NoticeMessage = message;
+        NoticeShowsGuide = showGuide;
+        IsNoticeOpen = true;
+    }
+
+    protected override void OnFailed(string title, Exception ex)
+    {
+        Status = title;
+        var message = ex.Message;
+        if (ex is IOException and not FileNotFoundException and not DirectoryNotFoundException && title.StartsWith("Couldn't save", StringComparison.Ordinal))
+            message += " Close the file if it is open in another program, or save under a different name.";
+        if (title.StartsWith("Couldn't open", StringComparison.Ordinal) && _result is not null)
+            message += Environment.NewLine + "The previous review is still shown.";
+        ShowNotice(InfoBarSeverity.Error, title, message, showGuide: ex is InvalidDataException);
+    }
+
+    [RelayCommand]
+    private void OpenEvidenceGuide() => ActiveWorkbenchTabIndex = 2;
+
+    public Task ReloadAsync() => _lastPath is null ? Task.CompletedTask : LoadAsync(_lastPath);
+
+    private static string VendorName(FirewallVendor vendor) => vendor switch
+    {
+        FirewallVendor.PaloAlto => "Palo Alto",
+        FirewallVendor.Fortinet => "Fortinet",
+        _ => "Unknown vendor"
+    };
     public IEnumerable<CisCheck> Benchmarks => _result?.Cis?.Values ?? Enumerable.Empty<CisCheck>();
     public string ConfigurationEvidence => _result?.Nist is null
         ? "No configuration benchmark evidence in this export."
@@ -291,11 +340,23 @@ public partial class MainViewModel : UiOperation
         SelectedRule = Rows.FirstOrDefault(row => row.Rule.Position == selectedPosition) ?? Rows.FirstOrDefault();
     }
 
-    public Task LoadAsync(string path) => RunAsync(async token =>
+    public Task LoadAsync(string path)
     {
-        Status = "Reading policies…";
+        if (IsBusy)
+            return Task.CompletedTask;
+        _lastPath = path;
+        OnPropertyChanged(nameof(CanReload));
+        OnPropertyChanged(nameof(ReloadTip));
+        IsNoticeOpen = false;
+        return RunAsync(token => LoadCoreAsync(path, token), $"Couldn't open {Path.GetFileName(path)}");
+    }
+
+    private async Task LoadCoreAsync(string path, CancellationToken token)
+    {
+        Status = $"Reading {Path.GetFileName(path)}…";
         var vendor = VendorIndex == 1 ? FirewallVendor.PaloAlto : VendorIndex == 2 ? FirewallVendor.Fortinet : FirewallVendor.Auto;
         var input = await Task.Run(() => PolicyReader.ReadAsync(path, vendor, token), token);
+        Status = $"Reviewing {input.Rules.Count:N0} rules…";
         var report = await Task.Run(() => ReviewEngine.Analyze(input, Site, token), token);
         token.ThrowIfCancellationRequested();
         _result = report;
@@ -326,7 +387,7 @@ public partial class MainViewModel : UiOperation
         High = report.Metrics["high_risk"].ToString();
         Medium = report.Metrics["medium_risk"].ToString();
         Low = report.Metrics["low_risk"].ToString();
-        Summary = $"{report.Vendor} · {report.Metrics["active_rules"]} active · {report.Metrics["disabled_rules"]} disabled · {report.Metrics["zero_hit_rules"]} zero-hit · {report.Metrics["shadowed_rules"]} shadowed · {report.Tables["Quad-Any Rules"].Count} quad-any";
+        Summary = $"{VendorName(report.Vendor)} · {report.Metrics["active_rules"]} active · {report.Metrics["disabled_rules"]} disabled · {report.Metrics["zero_hit_rules"]} zero-hit · {report.Metrics["shadowed_rules"]} shadowed · {report.Tables["Quad-Any Rules"].Count} quad-any";
         Coverage = string.Join(Environment.NewLine, report.CoverageNotes);
         Categories = report.Tables.Keys.ToArray();
         SelectedRule = null;
@@ -338,8 +399,21 @@ public partial class MainViewModel : UiOperation
         OnPropertyChanged(nameof(Benchmarks));
         OnPropertyChanged(nameof(ConfigurationEvidence));
         ActiveWorkbenchTabIndex = 0;
-        Status = "Review ready";
-    });
+
+        var source = $"{report.Rules.Count:N0} rules from {Path.GetFileName(path)} · {VendorName(report.Vendor)}{(vendor == FirewallVendor.Auto ? " (detected)" : "")}";
+        if (input.ImportWarnings.Count > 0)
+        {
+            ShowNotice(InfoBarSeverity.Warning,
+                $"Imported with {input.ImportWarnings.Count} note{(input.ImportWarnings.Count == 1 ? "" : "s")}",
+                source + Environment.NewLine + string.Join(Environment.NewLine, input.ImportWarnings.Select(w => "• " + w)));
+            Status = $"Review ready with {input.ImportWarnings.Count} import note(s)";
+        }
+        else
+        {
+            ShowNotice(InfoBarSeverity.Success, "Review ready", source);
+            Status = "Review ready";
+        }
+    }
 
     public Task ExportAsync(string path) => RunAsync(async token =>
     {
@@ -362,5 +436,5 @@ public partial class MainViewModel : UiOperation
         else
             await AtomicFile.WriteAsync(path, WorkbookExport.Json(_result), token);
         Status = $"Report saved ({Path.GetFileName(path)})";
-    });
+    }, "Couldn't save the report");
 }

@@ -26,6 +26,7 @@ public static class ReviewEngine
         var pa = input.Vendor == FirewallVendor.PaloAlto;
         var rules = input.Rules;
         var notes = new List<string>(input.CoverageNotes);
+        notes.AddRange(input.ImportWarnings);
         var srcField = pa ? "Source Address" : "Source";
         var dstField = pa ? "Destination Address" : "Destination";
         var srcZoneField = pa ? "Source Zone" : "From";

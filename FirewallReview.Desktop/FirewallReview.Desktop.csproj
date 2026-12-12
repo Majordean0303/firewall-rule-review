@@ -21,6 +21,10 @@
     <Deterministic>true</Deterministic>
     <HighEntropyVA>true</HighEntropyVA>
   </PropertyGroup>
+  <!-- Local lab beta: build with /p:LocalBeta=true (scripts/build-beta.ps1). Appends to the existing constants. -->
+  <PropertyGroup Condition="'$(LocalBeta)' == 'true'">
+    <DefineConstants>$(DefineConstants);LOCAL_BETA</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.2.5" />
     <PackageReference Include="Avalonia.Desktop" Version="11.2.5" />

@@ -88,6 +88,9 @@ public sealed class UpdateService : IUpdateService
         {
             string json;
             bool isOfficial = string.IsNullOrWhiteSpace(customManifestUrlOrPath);
+            // A local beta must never offer to "update" itself to the public release.
+            if (BuildChannel.IsLocalBeta && isOfficial)
+                return UpdateCheckResult.Failed(CurrentVersion, "Update checks are turned off in this local beta build.");
 
             if (!isOfficial && File.Exists(customManifestUrlOrPath))
             {

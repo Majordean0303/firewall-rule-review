@@ -9,7 +9,7 @@ public sealed record UserSettings(int Theme = 1, int ScaleIndex = 0, double Scal
 public static class SettingsStore
 {
     public static string DefaultPath { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "FirewallRuleReview", "settings.json");
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), BuildChannel.AppDataFolderName, "settings.json");
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 

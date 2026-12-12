@@ -29,10 +29,15 @@ public static partial class SecretRedactor
         (new(@"(?im)(\b(?:auth[ \t]+(?:md5|sha(?:-?\d+)?)|priv[ \t]+(?:aes(?:[ \t]+\d+)?|des|3des))[ \t]+(?:[0-9][ \t]+)?)(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]")
     ];
 
+    private static readonly string[] Hints = ["pass", "secret", "key", "community", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN"];
+
     public static string Redact(string? input)
     {
         if (string.IsNullOrEmpty(input))
             return string.Empty;
+        // Every pattern needs one of these words; skipping the regexes keeps bulk redaction of rule fields cheap.
+        if (!Hints.Any(h => input.Contains(h, StringComparison.OrdinalIgnoreCase)))
+            return input;
 
         var output = input;
         foreach (var (pattern, replacement) in Rules)

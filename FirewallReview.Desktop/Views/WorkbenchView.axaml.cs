@@ -17,6 +17,38 @@ public partial class WorkbenchView : UserControl
         DropRoot.AddHandler(DragDrop.DragOverEvent, OnDragOver);
         DropRoot.AddHandler(DragDrop.DragLeaveEvent, (_, _) => DropOverlay.IsVisible = false);
         DropRoot.AddHandler(DragDrop.DropEvent, OnDrop);
+        DataContextChanged += (_, _) =>
+        {
+            if (_observed is not null)
+                _observed.PropertyChanged -= OnModelPropertyChanged;
+            _observed = Model;
+            if (_observed is not null)
+                _observed.PropertyChanged += OnModelPropertyChanged;
+        };
+    }
+
+    private MainViewModel? _observed;
+
+    // Keeps the selected rule visible when it is chosen from elsewhere (covering-rule jump, focus views).
+    private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.SelectedRule) && Model?.SelectedRule is { } row)
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => RulesGrid.ScrollIntoView(row, null), Avalonia.Threading.DispatcherPriority.Background);
+    }
+
+    private async void AddHitCounters(object? sender, RoutedEventArgs e)
+    {
+        if (Model is not { IsBusy: false } model || OwnerWindow is null) return;
+        try
+        {
+            var path = await FileDialogs.OpenAsync(OwnerWindow, "Hit-counter export", "*.csv", "*.xlsx", "*.xlsm", "*.txt", "*.log");
+            if (path is not null)
+                await model.AddHitCountersAsync(path);
+        }
+        catch (Exception ex)
+        {
+            model.ShowNotice(InfoBarSeverity.Error, "Couldn't show the file picker", ex.Message);
+        }
     }
 
     private static IStorageItem? FirstFile(DragEventArgs e) =>
@@ -103,7 +135,7 @@ public partial class WorkbenchView : UserControl
         if (Model is null || OwnerWindow is null) return;
         try
         {
-            var path = await FileDialogs.SaveAsync(OwnerWindow, "firewall-audit-report." + extension, extension);
+            var path = await FileDialogs.SaveAsync(OwnerWindow, Model.SuggestedFileName(extension), extension);
             if (path is not null)
                 await Model.ExportAsync(path);
         }

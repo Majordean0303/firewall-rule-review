@@ -62,6 +62,12 @@ public partial class MainWindow : Window
         Closing += (_, _) => _model.CancelCommand.Execute(null);
         RootNavigation.SelectionChanged += OnNavigationSelectionChanged;
         _navigationService.Navigated += NavigateByTag;
+        // Keep the side navigation in step with the review's own tab strip.
+        _model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.ActiveWorkbenchTabIndex) && ReferenceEquals(RootNavigation.Content, _workbenchView))
+                ShowContent(_workbenchView, $"Tab:{_model.ActiveWorkbenchTabIndex}");
+        };
         _appState.UiScaleChanged += _ => Avalonia.Threading.Dispatcher.UIThread.Post(UpdateResponsiveLayout);
 
         ScalingChanged += (_, _) => _appState.SetDetectedRenderScaling(RenderScaling);

@@ -113,7 +113,11 @@ public static class FortiConfigParser
         int policy6Count = 0;
         int dosPolicyCount = 0;
 
-        var notes = new List<string> { "FortiOS configuration import: hit counters are unknown; named objects/groups are not expanded. Supply policy CSV counters for usage review. Missing explicit settings need evidence. Only config firewall policy is imported; policy6, local-in, proxy policies, NAT and routing are outside this scan." };
+        var notes = new List<string>
+        {
+            HitCounterMerge.UnknownCountersNote,
+            "FortiOS configuration import: named objects/groups are not expanded and missing explicit settings need evidence. Only config firewall policy is imported; policy6, local-in, proxy policies, NAT and routing are outside this scan."
+        };
         void Record(string key, CisCheck check, string scope)
         {
             check = check with

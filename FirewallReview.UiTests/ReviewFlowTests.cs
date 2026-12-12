@@ -1,0 +1,203 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using FirewallReview.Desktop;
+using FirewallReview.Desktop.Services;
+using FluentAvalonia.UI.Controls;
+using Xunit;
+
+namespace FirewallReview.UiTests;
+
+/// <summary>Moving between findings and rules, saved preferences, export naming and hit counters.</summary>
+public class ReviewFlowTests
+{
+    private static string Fixture(string name) => Path.Combine(AppContext.BaseDirectory, "Fixtures", name);
+
+    private static async Task<MainViewModel> Loaded()
+    {
+        var model = new MainViewModel();
+        await model.LoadAsync(Fixture("palo.csv"));
+        Assert.True(model.HasReport);
+        return model;
+    }
+
+    [AvaloniaFact]
+    public async Task Alert_and_compliance_links_open_only_their_rules()
+    {
+        var model = await Loaded();
+        model.SelectedAlertType = "All types";
+        model.SelectedAlert = model.AlertRows.First(a => a.Id == "ALT-NET-002");
+        Assert.True(model.CanShowAlertRules);
+        model.ShowAlertRulesCommand.Execute(null);
+        Assert.Equal(0, model.ActiveWorkbenchTabIndex);
+        Assert.True(model.HasFocus);
+        Assert.StartsWith("ALT-NET-002", model.FocusLabel);
+        Assert.Equal(model.SelectedAlert.AffectedPositions, model.Rows.Select(r => r.Rule.Position));
+
+        model.ClearFocusCommand.Execute(null);
+        Assert.False(model.HasFocus);
+        Assert.Equal(8, model.Rows.Count);
+
+        model.SelectedAudit = model.ComplianceRows.First(c => c.Check == "NET-04");
+        Assert.True(model.CanShowAuditRules);
+        model.ShowAuditRulesCommand.Execute(null);
+        Assert.Equal(model.SelectedAudit!.AffectedPositions, model.Rows.Select(r => r.Rule.Position));
+
+        // Picking a view in the category list replaces the focus.
+        model.SelectedCategoryItem = model.CategoryItems.First(c => c.Key == "High Risk");
+        Assert.False(model.HasFocus);
+        Assert.Equal("High Risk", model.Category);
+    }
+
+    [AvaloniaFact]
+    public async Task Score_strip_and_covering_rule_jump_select_the_right_rules()
+    {
+        var model = await Loaded();
+        model.ShowCategoryViewCommand.Execute("Medium Risk");
+        Assert.Equal("Medium Risk", model.Category);
+        Assert.All(model.Rows, r => Assert.Equal("Medium", r.Risk));
+        Assert.Equal("Medium risk", model.SelectedCategoryItem!.Label);
+        Assert.Equal(6, model.ScoreDomains.Count);
+
+        model.ShowCategoryViewCommand.Execute("Shadowed Rules");
+        var shadowed = model.Rows.First();
+        model.SelectedRule = shadowed;
+        Assert.True(shadowed.HasCoveringRule);
+        Assert.Contains(shadowed.FindingItems, f => f.Title.Contains("Shadow"));
+        model.GoToCoveringRuleCommand.Execute(null);
+        Assert.Equal("Master Sheet", model.Category);
+        Assert.Equal(shadowed.CoveringRule!.Position, model.SelectedRule!.Rule.Position);
+    }
+
+    [AvaloniaFact]
+    public async Task Category_labels_are_plain_and_counted()
+    {
+        var model = await Loaded();
+        Assert.Equal("All rules (8)", model.CategoryItems[0].Display);
+        Assert.Contains(model.CategoryItems, c => c.Key == "Profile None" && c.Label == "No inspection profile");
+        Assert.Equal(model.CategoryItems.Count, model.Categories.Count);
+    }
+
+    [AvaloniaFact]
+    public void Findings_are_split_into_severity_title_and_detail()
+    {
+        var item = FindingItem.Parse("[HIGH] Unrestricted Source Address (any/all): Permits traffic from any IP address.");
+        Assert.Equal(("High", "Unrestricted Source Address (any/all)", "Permits traffic from any IP address."), (item.Severity, item.Title, item.Detail));
+        Assert.Equal("Note", FindingItem.Parse("No finding in the policy fields evaluated.").Severity);
+    }
+
+    [AvaloniaFact]
+    public async Task Export_names_use_site_view_and_date_and_offer_file_actions()
+    {
+        var model = await Loaded();
+        model.Site = "DC / Edge: FW 1";
+        var today = DateTime.Now.ToString("yyyy-MM-dd");
+        Assert.Equal($"DC-Edge-FW-1-{today}.pdf", model.SuggestedFileName("pdf"));
+        model.ShowCategoryViewCommand.Execute("High Risk");
+        Assert.Equal($"DC-Edge-FW-1-high-risk-{today}.csv", model.SuggestedFileName("csv"));
+
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".md");
+        try
+        {
+            await model.ExportAsync(path);
+            Assert.Equal(InfoBarSeverity.Success, model.NoticeSeverity);
+            Assert.True(model.NoticeShowsFileActions);
+            Assert.Equal(path, model.NoticeMessage);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [AvaloniaFact]
+    public void Preferences_are_saved_and_restored()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json");
+        try
+        {
+            var state = new AppState();
+            var model = new MainViewModel(state, new UpdateService(), new NavigationService());
+            SettingsStore.Attach(state, model, path);
+            state.SetTheme(2);
+            state.StepUiScale(true);
+            model.Site = "Branch FW";
+            model.VendorIndex = 2;
+
+            var restoredState = new AppState();
+            var restored = new MainViewModel(restoredState, new UpdateService(), new NavigationService());
+            SettingsStore.Attach(restoredState, restored, path);
+            Assert.Equal(2, restoredState.CurrentThemeIndex);
+            Assert.Equal(-1, restoredState.CurrentUiScaleIndex);
+            Assert.Equal(state.CurrentUiScale, restoredState.CurrentUiScale);
+            Assert.Equal("Branch FW", restored.Site);
+            Assert.Equal(2, restored.VendorIndex);
+
+            File.WriteAllText(path, "{ not json");
+            Assert.Equal(new UserSettings(), SettingsStore.Load(path));
+        }
+        finally
+        {
+            File.Delete(path);
+            Avalonia.Application.Current!.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Hit_counters_can_be_added_to_a_configuration_import_and_survive_reload()
+    {
+        var conf = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".conf");
+        var counters = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        await File.WriteAllTextAsync(conf, """
+            config firewall policy
+                edit 3
+                    set name "web"
+                    set srcintf "lan"
+                    set dstintf "wan"
+                    set srcaddr "10.0.0.0/24"
+                    set dstaddr "10.9.0.5"
+                    set action accept
+                    set service "HTTPS"
+                    set logtraffic all
+                next
+            end
+            """);
+        await File.WriteAllTextAsync(counters, "ID,Hit Count\n3,0\n");
+        try
+        {
+            var model = new MainViewModel();
+            await model.LoadAsync(conf);
+            Assert.True(model.CanAddHitCounters);
+            Assert.True(model.NoticeShowsHitCounters);
+
+            await model.AddHitCountersAsync(counters);
+            Assert.False(model.CanAddHitCounters);
+            Assert.Equal("Hit counters added", model.NoticeTitle);
+            Assert.Equal("0", model.Rows.Single().Hits);
+
+            await model.ReloadAsync();
+            Assert.Equal("0", model.Rows.Single().Hits);
+            Assert.False(model.CanAddHitCounters);
+        }
+        finally
+        {
+            File.Delete(conf);
+            File.Delete(counters);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Side_navigation_follows_the_review_tabs()
+    {
+        var window = new MainWindow();
+        try
+        {
+            window.Show();
+            var model = Assert.IsType<MainViewModel>(window.DataContext);
+            await model.LoadAsync(Fixture("palo.csv"));
+            model.ActiveWorkbenchTabIndex = 3;
+            Dispatcher.UIThread.RunJobs();
+            var nav = window.GetVisualDescendants().OfType<NavigationView>().First();
+            Assert.Equal("Tab:3", (nav.SelectedItem as NavigationViewItem)?.Tag);
+        }
+        finally { window.Close(); }
+    }
+}

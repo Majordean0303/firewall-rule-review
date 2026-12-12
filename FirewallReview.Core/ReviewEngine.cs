@@ -5,9 +5,19 @@ namespace FirewallReview.Core;
 
 public static class ReviewEngine
 {
-    private static readonly Regex Admin = new(@"(?:^|[-_\s,;:/])(?:22|3389|5900|5985|5986|8443|rdp|ssh|vnc|winrm)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
-    private static readonly Regex Cleartext = new(@"(?:^|[-_\s,;:/])(?:20|21|23|69|80|110|143|161|ftp|telnet|tftp|http|pop3|imap|snmp)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
-    private static readonly Regex LateralAndDb = new(@"(?:^|[-_\s,;:/])(?:135|137|138|139|389|445|1433|1434|1521|2049|3306|5432|6379|9200|27017|smb|ms-ds-smb|netbios|msrpc|rpc|ldap|mssql|mysql|postgres|postgresql|oracle|redis|mongodb|nfs|cifs)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+    // Palo Alto rules usually name applications (ms-rdp, web-browsing, mssql-db) with
+    // Service = application-default, so the service checks read Service and Application together.
+    internal static readonly Regex Admin = new(@"(?:^|[-_\s,;:/])(?:22|3389|5900|5985|5986|8443|rdp|ssh|vnc|winrm)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+    internal static readonly Regex Cleartext = new(@"(?:^|[-_\s,;:/])(?:20|21|23|69|80|110|143|161|ftp|telnet|tftp|http|web-browsing|pop3|imap|snmp)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+    internal static readonly Regex LateralAndDb = new(@"(?:^|[-_\s,;:/])(?:135|137|138|139|389|445|1433|1434|1521|2049|3306|5432|6379|9200|27017|smb|ms-ds-smb|netbios|msrpc|rpc|ldap|mssql|mysql|postgres|postgresql|oracle|redis|mongodb|nfs|cifs)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+
+    /// <summary>The text the service checks match: Service, plus Application for Palo Alto.</summary>
+    internal static string ServiceText(PolicyRule r, bool paloAlto)
+    {
+        var service = r.Get("Service");
+        var application = paloAlto ? r.Get("Application") : "";
+        return application.Length == 0 || Eq(application, "any") || Eq(application, "unknown") ? service : $"{service}, {application}";
+    }
 
     private static bool Eq(string x, string y) => x.Trim().Equals(y, StringComparison.OrdinalIgnoreCase);
     private static bool Missing(string value) => value.Length == 0 || Eq(value, "none");
@@ -41,14 +51,25 @@ public static class ReviewEngine
         bool Destination(PolicyRule r) => (Eq(r.Get(dstField), pa ? "any" : "all") || Eq(r.Get(dstField), "any") || Eq(r.Get(dstField), "all") || Eq(r.Get(dstField), "0.0.0.0/0") || Eq(r.Get(dstField), "::/0")) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
         bool Service(PolicyRule r) => (Eq(r.Get("Service"), pa ? "any" : "all") || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || (pa && Eq(r.Get("Service"), "application-default"))) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
         bool Profile(PolicyRule r) => Accept(r) && (pa ? Missing(r.Get("Profile")) : (Missing(r.Get("Security Profiles")) || r.Get("Security Profiles").Contains("no-inspection", StringComparison.OrdinalIgnoreCase)));
-        bool Logs(PolicyRule r) => pa ? Missing(r.Get("Options")) : Missing(r.Get("Log")) || Eq(r.Get("Log"), "disable") || Eq(r.Get("Log"), "disabled") || Eq(r.Get("Log"), "utm");
+        bool Logs(PolicyRule r) => pa ? Missing(r.Get("Options")) || Eq(r.Get("Log At Session End"), "no") : Missing(r.Get("Log")) || Eq(r.Get("Log"), "disable") || Eq(r.Get("Log"), "disabled") || Eq(r.Get("Log"), "utm");
         bool Tags(PolicyRule r) => pa && Eq(r.Get("Tags"), "none");
         bool ZoneAny(PolicyRule r) => Accept(r) && (Eq(r.Get(srcZoneField), "any") || Eq(r.Get(srcZoneField), "all") || Eq(r.Get(dstZoneField), "any") || Eq(r.Get(dstZoneField), "all"));
         bool Negated(PolicyRule r) => Accept(r) && (IsTruthyFlag(r.Get("Negate Source")) || IsTruthyFlag(r.Get("Negate Destination")));
         bool BroadSubnet(PolicyRule r) => Accept(r) && (HasBroadCidr(r.Get(srcField)) || HasBroadCidr(r.Get(dstField)));
         bool QuadAny(PolicyRule r) => Accept(r) && Source(r) && Destination(r) && Service(r);
-        bool High(PolicyRule r) => Accept(r) && (Source(r) || Destination(r) || Service(r) || Profile(r) || Cleartext.IsMatch(r.Get("Service")) || LateralAndDb.IsMatch(r.Get("Service")));
-        bool Medium(PolicyRule r) => !High(r) && (Zero(r) || Logs(r) || Tags(r) || Negated(r) || (Accept(r) && Admin.IsMatch(r.Get("Service"))));
+        string Svc(PolicyRule r) => ServiceText(r, pa);
+        bool HighRaw(PolicyRule r) => Accept(r) && (Source(r) || Destination(r) || Service(r) || Profile(r) || Cleartext.IsMatch(Svc(r)) || LateralAndDb.IsMatch(Svc(r)));
+        bool MediumRaw(PolicyRule r) => Zero(r) || Logs(r) || Tags(r) || Negated(r) || (Accept(r) && Admin.IsMatch(Svc(r)));
+        // Risk level is read for the risk tables, the risk column and the findings; work it out once per rule.
+        var levels = new Dictionary<int, int>();
+        int Level(PolicyRule r)
+        {
+            if (!levels.TryGetValue(r.Position, out var level))
+                levels[r.Position] = level = HighRaw(r) ? 2 : MediumRaw(r) ? 1 : 0;
+            return level;
+        }
+        bool High(PolicyRule r) => Level(r) == 2;
+        bool Medium(PolicyRule r) => Level(r) == 1;
 
         var disabled = rules.Where(Disabled).ToList();
         var active = rules.Where(Active).ToList();
@@ -85,8 +106,8 @@ public static class ReviewEngine
             { "tags_none", tables["Tags None"].Count }
         };
 
-        var adminRules = active.Where(r => Accept(r) && Admin.IsMatch(r.Get("Service"))).ToList();
-        var cleartextRules = active.Where(r => Accept(r) && Cleartext.IsMatch(r.Get("Service"))).ToList();
+        var adminRules = active.Where(r => Accept(r) && Admin.IsMatch(Svc(r))).ToList();
+        var cleartextRules = active.Where(r => Accept(r) && Cleartext.IsMatch(Svc(r))).ToList();
         var valid = active.Where(r => Accept(r) && r.Get(srcField) != "" && !Eq(r.Get(srcField), "any") && !Eq(r.Get(srcField), "all") && r.Get(dstField) != "" && !Eq(r.Get(dstField), "any") && !Eq(r.Get(dstField), "all")).ToList();
         var reverse = valid.GroupBy(r => (r.Get(srcField), r.Get(dstField), r.Get("Service"))).ToDictionary(g => g.Key, g => g.Select(r => r.Name).ToHashSet());
         var bidirRules = zero.Where(r => reverse.TryGetValue((r.Get(dstField), r.Get(srcField), r.Get("Service")), out var names) && names.Any(n => n != r.Name)).ToList();
@@ -117,7 +138,7 @@ public static class ReviewEngine
 
         // Enterprise Extended Security Tables
         var quadAnyRules = active.Where(QuadAny).ToList();
-        var lateralDbRules = active.Where(r => Accept(r) && LateralAndDb.IsMatch(r.Get("Service"))).ToList();
+        var lateralDbRules = active.Where(r => Accept(r) && LateralAndDb.IsMatch(Svc(r))).ToList();
         var zoneAnyRules = active.Where(ZoneAny).ToList();
         var negatedRules = active.Where(Negated).ToList();
         var broadSubnetRules = active.Where(BroadSubnet).ToList();
@@ -151,7 +172,7 @@ public static class ReviewEngine
         notes.Add("Shadow checks require input in evaluation order within one rulebase. All exported selectors must be covered by one earlier terminal rule. Unresolved groups, absent optional selectors and inherited rule ordering require manual review.");
 
         var bidirSet = bidirRules.Select(r => r.Position).ToHashSet();
-        var ruleFindings = BuildRuleFindings(rules, Disabled, Active, Accept, QuadAny, Source, Destination, Service, Profile, Logs, Tags, Zero, ZoneAny, Negated, BroadSubnet, shadowByMap, bidirSet);
+        var ruleFindings = BuildRuleFindings(rules, pa, Disabled, Active, Accept, QuadAny, Source, Destination, Service, Profile, Logs, Tags, Zero, ZoneAny, Negated, BroadSubnet, shadowByMap, bidirSet);
 
         var report = new ReviewResult(site, input.Vendor, rules, metrics, tables, risk, notes, input.Nist, input.Cis);
         var compliance = Compliance.Evaluate(report);
@@ -162,12 +183,14 @@ public static class ReviewEngine
             Compliance = compliance,
             Alerts = alerts,
             Scorecard = scorecard,
-            RuleFindings = ruleFindings
+            RuleFindings = ruleFindings,
+            ShadowedBy = shadowByMap.ToDictionary(kv => kv.Key, kv => kv.Value.Position)
         };
     }
 
     private static Dictionary<int, List<string>> BuildRuleFindings(
         List<PolicyRule> rules,
+        bool pa,
         Func<PolicyRule, bool> disabled,
         Func<PolicyRule, bool> active,
         Func<PolicyRule, bool> accept,
@@ -211,12 +234,13 @@ public static class ReviewEngine
                 findings.Add("[HIGH] Unrestricted Service / Ports: Permits all ports or unpinned application-default with Application = any.");
             if (profile(r))
                 findings.Add("[HIGH] Missing Threat Inspection Profile: Permit policy lacks AV, IPS, Anti-Spyware, or Deep Inspection profiles.");
-            if (accept(r) && Cleartext.IsMatch(r.Get("Service")))
-                findings.Add($"[HIGH] Cleartext Protocol Permitted ({r.Get("Service")}): Unencrypted credentials/payloads exposed; migrate to TLS/SSH.");
-            if (accept(r) && LateralAndDb.IsMatch(r.Get("Service")))
-                findings.Add($"[HIGH] Infrastructure / Database / SMB Exposure ({r.Get("Service")}): High-risk lateral movement or database port permitted.");
-            if (accept(r) && Admin.IsMatch(r.Get("Service")))
-                findings.Add($"[MEDIUM] Administrative Port Permitted ({r.Get("Service")}): Restrict management traffic to bastion/jump hosts with MFA.");
+            var svc = ServiceText(r, pa);
+            if (accept(r) && Cleartext.IsMatch(svc))
+                findings.Add($"[HIGH] Cleartext Protocol Permitted ({svc}): Unencrypted credentials/payloads exposed; migrate to TLS/SSH.");
+            if (accept(r) && LateralAndDb.IsMatch(svc))
+                findings.Add($"[HIGH] Infrastructure / Database / SMB Exposure ({svc}): High-risk lateral movement or database port permitted.");
+            if (accept(r) && Admin.IsMatch(svc))
+                findings.Add($"[MEDIUM] Administrative Port Permitted ({svc}): Restrict management traffic to bastion/jump hosts with MFA.");
             if (zoneAny(r))
                 findings.Add("[MEDIUM] Any-Zone Selector: Source or Destination Zone is 'any'/'all', bypassing zone boundary enforcement.");
             if (negated(r))
@@ -235,7 +259,7 @@ public static class ReviewEngine
             if (zero(r))
                 findings.Add("[MEDIUM] Zero-Hit / Unused Policy: 0 matching sessions recorded; validate business need with rule owner.");
             if (logs(r))
-                findings.Add("[MEDIUM] Session Logging Disabled: Enable log-at-session-end and SIEM log forwarding profile.");
+                findings.Add(LoggingFinding(r, pa));
             if (accept(r) && tags(r))
                 findings.Add("[LOW] Missing Governance Tags: Assign zone/application/compliance tags for policy lifecycle management.");
             if (Eq(r.Get("NIST Documented"), "no") || (r.Fields.ContainsKey("Description") && r.Get("Description") == ""))
@@ -245,6 +269,19 @@ public static class ReviewEngine
             map[r.Position] = findings;
         }
         return map;
+    }
+
+    // Names what the logging fields actually show instead of always saying "disabled".
+    private static string LoggingFinding(PolicyRule r, bool pa)
+    {
+        if (pa)
+            return Eq(r.Get("Log At Session End"), "no")
+                ? "[MEDIUM] Session Logging Disabled: log-at-session-end is turned off, so completed sessions for this rule are not logged."
+                : "[MEDIUM] No Log Forwarding Profile: sessions are logged on the firewall only and are not forwarded to a log collector or SIEM.";
+        var log = r.Get("Log");
+        return Eq(log, "utm")
+            ? "[MEDIUM] Security-Event Logging Only (logtraffic utm): permitted sessions without a security event are not logged; CIS benchmarks recommend logtraffic all."
+            : "[MEDIUM] Session Logging Disabled (logtraffic disable or not set): this rule's sessions are not logged.";
     }
 
     private static List<SecurityAlert> BuildAlerts(ReviewResult report, List<PolicyRule> active, List<PolicyRule> missingCounters)
@@ -262,7 +299,10 @@ public static class ReviewEngine
         void AddRuleAlert(string id, string severity, string category, string title, List<PolicyRule> flagged, string observation, string impact, string recommendation, string cli, string dataPoints, bool needsEvidence = false)
         {
             var status = flagged.Count > 0 ? "Triggered" : needsEvidence ? "Needs evidence" : "Pass";
-            alerts.Add(new(id, severity, category, title, status, flagged.Count, FormatRules(flagged), observation, impact, recommendation, cli, dataPoints));
+            alerts.Add(new(id, severity, category, title, status, flagged.Count, FormatRules(flagged), observation, impact, recommendation, cli, dataPoints)
+            {
+                AffectedPositions = flagged.Select(r => r.Position).ToArray()
+            });
         }
 
         var quad = report.Tables["Quad-Any Rules"];
@@ -405,7 +445,7 @@ public static class ReviewEngine
             "Limited session records can make it harder to trace connections during a review.",
             "Verify session logging and forwarding separately against the intended logging policy.",
             pa ? "configure -> show shared log-settings" : "show full-configuration log syslogd setting",
-            pa ? "Options (log-setting, log-end)" : "Log (logtraffic)",
+            pa ? "Options (log-setting), Log At Session End (log-end)" : "Log (logtraffic: all, utm or disable)",
             logsUnknown);
 
         // Device Hardening & Control Plane Alert
@@ -450,7 +490,10 @@ public static class ReviewEngine
             "Usage-based cleanup decisions need a counter and an observation window.",
             "Collect scoped rule usage with the capture time and counter reset history.",
             pa ? "show rule-hit-count vsys vsys-name vsys1 rule-base security rules all" : "Export policy hit counters for the relevant VDOM.",
-            "Rule identifier and scope, hit count, collection time and last reset"));
+            "Rule identifier and scope, hit count, collection time and last reset")
+        {
+            AffectedPositions = missingCounters.Select(r => r.Position).ToArray()
+        });
 
         return alerts.OrderBy(alert => alert.Status switch { "Triggered" => 0, "Needs evidence" => 1, _ => 2 })
             .ThenBy(alert => alert.Severity switch { "Critical" => 0, "High" => 1, "Medium" => 2, _ => 3 })
@@ -576,18 +619,42 @@ public static class ReviewEngine
     private static bool Eq(string x, params string[] values) => values.Any(v => x.Trim().Equals(v, StringComparison.OrdinalIgnoreCase));
 
     private static HashSet<string> Members(string value) => value.Trim('[', ']').Split(new[] { ',', ';', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(v => v.Trim('"', '\'')).ToHashSet(StringComparer.Ordinal);
-    private static bool Covers(string prior, string current, bool address)
+
+    /// <summary>One rule field split into members and networks once, so the pairwise scan only compares sets.</summary>
+    private sealed class Selector
     {
-        var first = Members(prior);
-        var second = Members(current);
-        if (first.Count == 0 || second.Count == 0 || first.Contains("unknown") || second.Contains("unknown"))
-            return false;
-        if (first.Any(v => Eq(v, "any") || Eq(v, "all")))
+        public readonly HashSet<string> Members;
+        public readonly bool Unusable, Wildcard;
+        public readonly Network?[] Networks;
+        public Selector(string value, bool address)
+        {
+            Members = ReviewEngine.Members(value);
+            Unusable = Members.Count == 0 || Members.Contains("unknown");
+            Wildcard = Members.Any(v => Eq(v, "any") || Eq(v, "all"));
+            Networks = address ? Members.Select(Network.TryParse).ToArray() : [];
+        }
+        public bool Covers(Selector current)
+        {
+            if (Unusable || current.Unusable)
+                return false;
+            if (Wildcard)
+                return true;
+            if (current.Wildcard)
+                return false;
+            int i = 0;
+            foreach (var v in current.Members)
+            {
+                var subnet = Networks.Length > 0 ? current.Networks[i] : null;
+                i++;
+                if (Members.Contains(v))
+                    continue;
+                if (subnet is null || !Networks.Any(net => net is not null && net.Contains(subnet)))
+                    return false;
+            }
             return true;
-        if (second.Any(v => Eq(v, "any") || Eq(v, "all")))
-            return false;
-        return second.All(v => first.Contains(v) || (address && Network.TryParse(v) is { } subnet && first.Any(p => Network.TryParse(p) is { } net && net.Contains(subnet))));
+        }
     }
+
     private static Dictionary<int, PolicyRule> ShadowedByMap(IReadOnlyList<PolicyRule> rules, bool paloAlto, CancellationToken token = default)
     {
         string[] required = paloAlto
@@ -599,28 +666,97 @@ public static class ReviewEngine
         bool Eligible(PolicyRule r) => terminal.Any(a => Eq(r.Get("Action"), a)) && !IsDisabledValue(r.Get("Disabled"))
             && !IsTruthyFlag(r.Get("Unsupported Constraints")) && !IsDisabledValue(r.Get("Status")) && !negate.Any(c => r.Get(c).Length > 0 && !Eq(r.Get(c), "no") && !Eq(r.Get(c), "false"))
             && required.All(c => r.Fields.ContainsKey(c) && r.Get(c).Length > 0);
+        bool[] address = required.Select(c => c is "Source" or "Destination" or "Source Address" or "Destination Address").ToArray();
+
+        // Earlier rules are indexed by context and by the members of each non-address selector, so a
+        // rule is only checked against earlier rules that could cover it instead of against all of them.
+        // The full Covers check below still decides; the index only narrows which rules are checked.
+        var candidates = new List<(PolicyRule Rule, Selector[] Selectors, string Context)>();
+        var byContext = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        var byMember = required.Select(_ => new Dictionary<string, List<int>>(StringComparer.Ordinal)).ToArray();
+        var wildcards = required.Select(_ => new List<int>()).ToArray();
         var found = new Dictionary<int, PolicyRule>();
-        for (int i = 0; i < rules.Count; i++)
+        foreach (var current in rules)
         {
             token.ThrowIfCancellationRequested();
-            var current = rules[i];
             if (!Eligible(current))
                 continue;
-            for (int j = 0; j < i; j++)
+            var selectors = required.Select((c, k) => new Selector(current.Get(c), address[k])).ToArray();
+            var context = string.Join('\u001F', optional.Select(current.Get));
+
+            if (!selectors.Any(s => s.Unusable) && byContext.TryGetValue(context, out var sameContext))
             {
-                token.ThrowIfCancellationRequested();
-                var prior = rules[j];
-                if (!Eligible(prior))
+                IEnumerable<int> driver = sameContext;
+                int smallest = sameContext.Count;
+                for (int k = 0; k < required.Length; k++)
+                {
+                    if (address[k])
+                        continue;
+                    List<int>? members = null;
+                    if (!selectors[k].Wildcard)
+                        foreach (var m in selectors[k].Members)
+                        {
+                            var list = byMember[k].GetValueOrDefault(m);
+                            if (list is null || list.Count < (members?.Count ?? int.MaxValue))
+                                members = list ?? [];
+                        }
+                    int size = wildcards[k].Count + (members?.Count ?? 0);
+                    if (size < smallest)
+                    {
+                        smallest = size;
+                        driver = MergeAscending(wildcards[k], members ?? []);
+                    }
+                }
+                foreach (var index in driver)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var prior = candidates[index];
+                    if (prior.Context != context)
+                        continue;
+                    bool covered = true;
+                    for (int k = 0; k < selectors.Length && covered; k++)
+                        covered = prior.Selectors[k].Covers(selectors[k]);
+                    if (!covered)
+                        continue;
+                    found[current.Position] = prior.Rule;
+                    break;
+                }
+            }
+
+            int added = candidates.Count;
+            candidates.Add((current, selectors, context));
+            if (!byContext.TryGetValue(context, out var contextList))
+                byContext[context] = contextList = [];
+            contextList.Add(added);
+            for (int k = 0; k < required.Length; k++)
+            {
+                if (address[k] || selectors[k].Unusable)
                     continue;
-                if (!required.All(c => Covers(prior.Get(c), current.Get(c), c is "Source" or "Destination" or "Source Address" or "Destination Address")))
-                    continue;
-                if (!optional.All(c => prior.Get(c) == current.Get(c)))
-                    continue;
-                found[current.Position] = prior;
-                break;
+                if (selectors[k].Wildcard)
+                    wildcards[k].Add(added);
+                else
+                    foreach (var m in selectors[k].Members)
+                    {
+                        if (!byMember[k].TryGetValue(m, out var list))
+                            byMember[k][m] = list = [];
+                        list.Add(added);
+                    }
             }
         }
         return found;
+    }
+
+    // Both lists hold candidate indices in the order they were added, so they are already sorted.
+    private static IEnumerable<int> MergeAscending(List<int> a, List<int> b)
+    {
+        int i = 0, j = 0;
+        while (i < a.Count || j < b.Count)
+        {
+            if (j >= b.Count || (i < a.Count && a[i] < b[j]))
+                yield return a[i++];
+            else
+                yield return b[j++];
+        }
     }
     public static List<PolicyRule> ShadowedRules(IReadOnlyList<PolicyRule> rules, bool paloAlto, CancellationToken token = default)
     {

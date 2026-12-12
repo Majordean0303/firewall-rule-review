@@ -54,6 +54,9 @@ public sealed record SecurityAlert(
     string VerificationCli,
     string RequiredDataPoints)
 {
+    /// <summary>Rule positions this alert counts, for jumping from the alert to its rules.</summary>
+    public IReadOnlyList<int> AffectedPositions { get; init; } = [];
+
     public string SeverityBadgeBackground => Severity switch
     {
         "Critical" => "#35DC2626",
@@ -128,4 +131,6 @@ public sealed record ReviewResult(
     public AuditScorecard Scorecard { get; init; } = new(0, "N/A", "Not Assessed", "#808080", 0, 0, 0, 0, 0, 0, "");
     public List<SecurityAlert> Alerts { get; init; } = [];
     public Dictionary<int, List<string>> RuleFindings { get; init; } = [];
+    /// <summary>Shadowed rule position → position of the earlier rule that covers it.</summary>
+    public Dictionary<int, int> ShadowedBy { get; init; } = [];
 }

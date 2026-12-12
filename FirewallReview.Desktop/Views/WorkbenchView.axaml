@@ -5,6 +5,23 @@
              x:Class="FirewallReview.Desktop.Views.WorkbenchView"
              x:DataType="vm:MainViewModel">
 
+    <UserControl.Styles>
+        <Style Selector="Button.metricButton">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="12,4"/>
+            <Setter Property="Margin" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="VerticalAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+        </Style>
+        <Style Selector="TextBlock.badge">
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </UserControl.Styles>
+
     <Grid Name="DropRoot" RowDefinitions="Auto,Auto,Auto,*" Margin="24,16,24,16" DragDrop.AllowDrop="True" Background="Transparent">
         <!-- Header Bar -->
         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
@@ -45,31 +62,69 @@
             <ui:InfoBar.ActionButton>
                 <Button Content="Open evidence guide" Command="{Binding OpenEvidenceGuideCommand}" IsVisible="{Binding NoticeShowsGuide}"/>
             </ui:InfoBar.ActionButton>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+                <Button Content="Open file" Command="{Binding OpenExportedFileCommand}" IsVisible="{Binding NoticeShowsFileActions}"/>
+                <Button Content="Show in folder" Command="{Binding ShowExportedInFolderCommand}" IsVisible="{Binding NoticeShowsFileActions}"/>
+                <Button Content="Add hit counters…" Click="AddHitCounters" IsVisible="{Binding NoticeShowsHitCounters}"
+                        ToolTip.Tip="Add rule usage counters from a policy list export or PAN-OS 'show rule-hit-count' output"/>
+            </StackPanel>
         </ui:InfoBar>
 
         <!-- 5-Metric Summary Strip -->
         <Border Grid.Row="2" Classes="strip" IsVisible="{Binding HasReport}">
             <UniformGrid Columns="5">
-                <StackPanel Spacing="2" Margin="12,0">
-                    <TextBlock Classes="secondary" Text="Review score"/>
-                    <TextBlock Classes="metric" Text="{Binding SecurityScoreText}"/>
-                </StackPanel>
-                <StackPanel Spacing="2" Margin="12,0">
-                    <TextBlock Classes="secondary" Text="Imported rules"/>
-                    <TextBlock Classes="metric" Text="{Binding Total}"/>
-                </StackPanel>
-                <StackPanel Spacing="2" Margin="12,0">
-                    <TextBlock Classes="secondary" Text="High risk"/>
-                    <TextBlock Classes="metric" Text="{Binding High}"/>
-                </StackPanel>
-                <StackPanel Spacing="2" Margin="12,0">
-                    <TextBlock Classes="secondary" Text="Medium risk"/>
-                    <TextBlock Classes="metric" Text="{Binding Medium}"/>
-                </StackPanel>
-                <StackPanel Spacing="2" Margin="12,0">
-                    <TextBlock Classes="secondary" Text="Low risk"/>
-                    <TextBlock Classes="metric" Text="{Binding Low}"/>
-                </StackPanel>
+                <Button Classes="metricButton" ToolTip.Tip="Show how the score is made up" AutomationProperties.Name="Review score breakdown">
+                    <Button.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedLeft">
+                            <StackPanel Width="380" Spacing="10" Margin="4">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Classes="sectionTitle" Text="{Binding SecurityScoreText}"/>
+                                    <TextBlock Classes="secondary" Text="{Binding ScoreRating}"/>
+                                </StackPanel>
+                                <ItemsControl ItemsSource="{Binding ScoreDomains}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:ScoreDomain">
+                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" Margin="0,0,0,10" ToolTip.Tip="{Binding Note}">
+                                                <TextBlock Text="{Binding Name}" FontWeight="Medium"/>
+                                                <TextBlock Grid.Column="1" Text="{Binding ScoreText}" FontWeight="SemiBold"/>
+                                                <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Minimum="0" Maximum="100" Value="{Binding Bar}" Height="4" Margin="0,4,0,2"/>
+                                                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="secondary" FontSize="11.5" Text="{Binding Note}" TextWrapping="Wrap"/>
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="secondary" Text="Review score ▾"/>
+                        <TextBlock Classes="metric" Text="{Binding SecurityScoreText}"/>
+                    </StackPanel>
+                </Button>
+                <Button Classes="metricButton" Command="{Binding ShowCategoryViewCommand}" CommandParameter="Master Sheet" ToolTip.Tip="Show all imported rules">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="secondary" Text="Imported rules"/>
+                        <TextBlock Classes="metric" Text="{Binding Total}"/>
+                    </StackPanel>
+                </Button>
+                <Button Classes="metricButton" Command="{Binding ShowCategoryViewCommand}" CommandParameter="High Risk" ToolTip.Tip="Show high risk rules">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="secondary" Text="High risk"/>
+                        <TextBlock Classes="metric" Text="{Binding High}"/>
+                    </StackPanel>
+                </Button>
+                <Button Classes="metricButton" Command="{Binding ShowCategoryViewCommand}" CommandParameter="Medium Risk" ToolTip.Tip="Show medium risk rules">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="secondary" Text="Medium risk"/>
+                        <TextBlock Classes="metric" Text="{Binding Medium}"/>
+                    </StackPanel>
+                </Button>
+                <Button Classes="metricButton" Command="{Binding ShowCategoryViewCommand}" CommandParameter="Low Risk" ToolTip.Tip="Show low risk rules">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="secondary" Text="Low risk"/>
+                        <TextBlock Classes="metric" Text="{Binding Low}"/>
+                    </StackPanel>
+                </Button>
             </UniformGrid>
         </Border>
 
@@ -77,13 +132,30 @@
         <TabControl Grid.Row="3" Classes="workspace" Name="ReviewTabs" SelectedIndex="{Binding ActiveWorkbenchTabIndex}">
             <TabItem Header="Rules">
                 <Grid ColumnDefinitions="2*,8,*" Margin="0,12,0,0">
-                    <Grid RowDefinitions="Auto,*,Auto">
-                        <Grid ColumnDefinitions="2*,3*,Auto" Margin="0,0,0,8">
-                            <ComboBox Name="CategoryPicker" PlaceholderText="Rule category" ItemsSource="{Binding Categories}" SelectedItem="{Binding Category}" HorizontalAlignment="Stretch" AutomationProperties.Name="Rule category"/>
+                    <Grid RowDefinitions="Auto,Auto,*,Auto">
+                        <Grid ColumnDefinitions="2*,3*,Auto,Auto" Margin="0,0,0,8">
+                            <ComboBox Name="CategoryPicker" PlaceholderText="Rule view" ItemsSource="{Binding CategoryItems}" SelectedItem="{Binding SelectedCategoryItem}" HorizontalAlignment="Stretch" AutomationProperties.Name="Rule view">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:CategoryItem">
+                                        <TextBlock Text="{Binding Display}"/>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
                             <TextBox Grid.Column="1" Margin="8,0" Watermark="Search rule fields" Text="{Binding Search}" AutomationProperties.Name="Search rule fields"/>
-                            <Button Grid.Column="2" Content="Export view…" Click="ExportCategoryCsv" IsEnabled="{Binding HasReport}" ToolTip.Tip="Save the filtered rules as CSV"/>
+                            <Button Grid.Column="2" Content="Add hit counters…" Click="AddHitCounters" IsVisible="{Binding CanAddHitCounters}" Margin="0,0,8,0"
+                                    ToolTip.Tip="Some rules have no hit counter. Add counters from a policy list export or PAN-OS 'show rule-hit-count' output."/>
+                            <Button Grid.Column="3" Content="Export view…" Click="ExportCategoryCsv" IsEnabled="{Binding HasReport}" ToolTip.Tip="Save the rules in this view as CSV"/>
                         </Grid>
-                        <DataGrid Grid.Row="1" Name="RulesGrid" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRule}" IsReadOnly="True" AutoGenerateColumns="False" FrozenColumnCount="1">
+                        <Border Grid.Row="1" Classes="card" Padding="12,6" Margin="0,0,0,8" IsVisible="{Binding HasFocus}">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <ui:SymbolIcon Symbol="Filter" FontSize="14" Margin="0,0,8,0" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                    <Run Text="Showing rules for "/><Run Text="{Binding FocusLabel}" FontWeight="SemiBold"/>
+                                </TextBlock>
+                                <Button Grid.Column="2" Content="Show all rules" Command="{Binding ClearFocusCommand}" Margin="8,0,0,0"/>
+                            </Grid>
+                        </Border>
+                        <DataGrid Grid.Row="2" Name="RulesGrid" ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRule}" IsReadOnly="True" AutoGenerateColumns="False" FrozenColumnCount="1">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Order" Binding="{Binding Rule.Position}" Width="88"/>
                                 <DataGridTextColumn Header="Rule name" Binding="{Binding Name}" Width="180"/>
@@ -104,8 +176,8 @@
                                 <DataGridTextColumn Header="Hits" Binding="{Binding Hits}" Width="88"/>
                             </DataGrid.Columns>
                         </DataGrid>
-                        <TextBlock Grid.Row="1" Text="{Binding RuleEmptyMessage}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Classes="secondary"/>
-                        <TextBlock Grid.Row="2" Classes="secondary" Margin="0,8,0,0" Text="{Binding RuleCountText}"/>
+                        <TextBlock Grid.Row="2" Text="{Binding RuleEmptyMessage}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Classes="secondary"/>
+                        <TextBlock Grid.Row="3" Classes="secondary" Margin="0,8,0,0" Text="{Binding RuleCountText}"/>
                     </Grid>
                     <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent"/>
                     <TabControl Grid.Column="2">
@@ -116,11 +188,23 @@
                                     <ScrollViewer Grid.Row="1" Margin="0,12" HorizontalScrollBarVisibility="Disabled">
                                         <StackPanel Spacing="8" IsVisible="{Binding HasSelectedRule}">
                                             <TextBlock Classes="sectionTitle" Text="Findings"/>
-                                            <ItemsControl ItemsSource="{Binding SelectedRule.Findings}">
+                                            <ItemsControl ItemsSource="{Binding SelectedRule.FindingItems}">
                                                 <ItemsControl.ItemTemplate>
-                                                    <DataTemplate><SelectableTextBlock Text="{Binding}" TextWrapping="Wrap" Margin="0,0,0,6"/></DataTemplate>
+                                                    <DataTemplate x:DataType="vm:FindingItem">
+                                                        <StackPanel Spacing="3" Margin="0,0,0,10">
+                                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                                <Border Background="{Binding BadgeBackground}" CornerRadius="4" Padding="8,2" VerticalAlignment="Top">
+                                                                    <TextBlock Classes="badge" Text="{Binding Severity}" Foreground="{Binding BadgeForeground}"/>
+                                                                </Border>
+                                                            </StackPanel>
+                                                            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                            <SelectableTextBlock Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
+                                            <Button Content="{Binding SelectedRule.CoveringRuleText}" Command="{Binding GoToCoveringRuleCommand}"
+                                                    IsVisible="{Binding SelectedRule.HasCoveringRule, FallbackValue=False}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
                                             <TextBlock Classes="sectionTitle" Text="Captured fields"/>
                                             <ItemsControl ItemsSource="{Binding SelectedRule.Rule.Fields}">
                                                 <ItemsControl.ItemTemplate>
@@ -214,8 +298,34 @@
                         <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent"/>
                         <Border Grid.Column="2" Classes="inspectionCard">
                             <Grid RowDefinitions="*,Auto">
-                                <TextBox Grid.Row="0" Text="{Binding AuditDetail}" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" FontSize="12" ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-                                <Button Grid.Row="1" Content="Copy control evidence" Click="CopyAuditDetail" Margin="0,8,0,0" HorizontalAlignment="Right"/>
+                                <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Disabled">
+                                    <StackPanel Spacing="6" Margin="0,0,8,0">
+                                        <TextBlock Classes="secondary" TextWrapping="Wrap">
+                                            <Run Text="{Binding SelectedAudit.Framework}"/><Run Text=" · "/><Run Text="{Binding SelectedAudit.Reference}"/>
+                                        </TextBlock>
+                                        <TextBlock Text="{Binding SelectedAudit.Title, TargetNullValue='Select a check'}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !!SelectedAudit}">
+                                            <Border Background="{Binding SelectedAudit.StatusBadgeBackground}" CornerRadius="4" Padding="8,2">
+                                                <TextBlock Classes="badge" Text="{Binding SelectedAudit.Status}" Foreground="{Binding SelectedAudit.StatusBadgeForeground}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding SelectedAudit.Check}" Classes="secondary" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <StackPanel Spacing="4" IsVisible="{Binding !!SelectedAudit}">
+                                            <TextBlock Text="Evidence" Margin="0,8,0,0" FontWeight="SemiBold"/>
+                                            <SelectableTextBlock Text="{Binding SelectedAudit.Evidence}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Affected policies" Margin="0,8,0,0" FontWeight="SemiBold"/>
+                                            <SelectableTextBlock Text="{Binding SelectedAudit.AffectedRules, TargetNullValue='None'}" TextWrapping="Wrap"/>
+                                            <Button Content="Show these rules" Command="{Binding ShowAuditRulesCommand}" IsVisible="{Binding CanShowAuditRules}" HorizontalAlignment="Left" Margin="0,4,0,0"/>
+                                            <TextBlock Text="Next steps" Margin="0,8,0,0" FontWeight="SemiBold"/>
+                                            <SelectableTextBlock Text="{Binding SelectedAudit.Recommendation}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Required evidence" Margin="0,8,0,0" FontWeight="SemiBold"/>
+                                            <SelectableTextBlock Text="{Binding SelectedAudit.RequiredEvidence}" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Framework source" Margin="0,8,0,0" FontWeight="SemiBold"/>
+                                            <SelectableTextBlock Text="{Binding SelectedAudit.Source}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </ScrollViewer>
+                                <Button Grid.Row="1" Content="Copy control evidence" Click="CopyAuditDetail" IsEnabled="{Binding !!SelectedAudit}" Margin="0,8,0,0" HorizontalAlignment="Right"/>
                             </Grid>
                         </Border>
                     </Grid>
@@ -310,6 +420,7 @@
                                             <SelectableTextBlock Text="{Binding SelectedAlert.Observation}" TextWrapping="Wrap"/>
                                             <TextBlock Text="Affected rules or settings" Margin="0,8,0,0" FontWeight="SemiBold"/>
                                             <SelectableTextBlock Text="{Binding SelectedAlert.AffectedPolicies}" TextWrapping="Wrap"/>
+                                            <Button Content="Show these rules" Command="{Binding ShowAlertRulesCommand}" IsVisible="{Binding CanShowAlertRules}" HorizontalAlignment="Left" Margin="0,4,0,0"/>
                                             <TextBlock Text="Impact" Margin="0,8,0,0" FontWeight="SemiBold"/>
                                             <SelectableTextBlock Text="{Binding SelectedAlert.Impact}" TextWrapping="Wrap"/>
                                             <TextBlock Text="Recommended action" Margin="0,8,0,0" FontWeight="SemiBold"/>

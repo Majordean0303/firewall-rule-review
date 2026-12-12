@@ -1,9 +1,14 @@
 using System.Text.RegularExpressions;
 namespace FirewallReview.Core;
 
-public sealed record AuditCheck(string Id, string Area, string Status, string Evidence, string Recommendation, string RequiredEvidence, string AffectedRules);
+public sealed record AuditCheck(string Id, string Area, string Status, string Evidence, string Recommendation, string RequiredEvidence, string AffectedRules)
+{
+    public IReadOnlyList<int> Positions { get; init; } = [];
+}
 public sealed record ComplianceRow(string Framework, string Reference, string Check, string Status, string Evidence, string Recommendation, string RequiredEvidence, string AffectedRules, string Source)
 {
+    /// <summary>Rule positions this check flags, for jumping from the check to its rules.</summary>
+    public IReadOnlyList<int> AffectedPositions { get; init; } = [];
     public string Title => Check switch
     {
         "NET-01" => "Broad permitted addresses",
@@ -79,7 +84,10 @@ public static class Compliance
             var affected = rows.Where(bad).ToList();
             var status = rows.Count == 0 ? "Needs evidence" : affected.Count > 0 ? "Finding" : missing.Count > 0 ? "Needs evidence" : "No finding";
             checks.Add(new(id, area, status, $"{affected.Count} flagged / {rows.Count} scoped policies; {missing.Count} with incomplete evidence. " + evidence,
-                recommendation, string.Join(", ", fields), string.Join(", ", affected.Select(r => $"{r.Position}: {r.Name}"))));
+                recommendation, string.Join(", ", fields), string.Join(", ", affected.Select(r => $"{r.Position}: {r.Name}")))
+            {
+                Positions = affected.Select(r => r.Position).ToArray()
+            });
         }
         var source = pa ? "Source Address" : "Source";
         var dest = pa ? "Destination Address" : "Destination";
@@ -89,16 +97,16 @@ public static class Compliance
             "Validate business need; narrow permitted sources/destinations and document exceptions.", "Broad access is a review finding, not proof of a standards violation.");
         Check("NET-02", "Network", permit, r => Is(r.Get("Service"), "any", "all"), ["Service", "Action"], "Restrict services to approved protocols and ports.", "Named service groups need object definitions for full coverage.");
         var log = pa ? "Options" : "Log";
-        Check("LOG-01", "Logging", active, r => r.Fields.ContainsKey(log) && Is(r.Get(log), "", "none", "disabled", "disable", "utm"), [log],
+        Check("LOG-01", "Logging", active, r => (r.Fields.ContainsKey(log) && Is(r.Get(log), "", "none", "disabled", "disable", "utm")) || (pa && Is(r.Get("Log At Session End"), "no")), [log],
             "Enable appropriate session logging and forwarding; verify receipt and retention in the log platform.", "A configured profile does not prove successful log delivery or retention.");
         var profile = pa ? "Profile" : "Security Profiles";
         Check("NET-03", "Network", permit, r => r.Fields.ContainsKey(profile) && Is(r.Get(profile), "", "none", "no-inspection"), [profile, "Action"],
             "Apply appropriate inspection profiles or record an approved exception.", "Profile names alone do not validate profile content.");
-        Check("ENC-01", "Crypto", permit, r => Regex.IsMatch(r.Get("Service"), @"(?:^|[-_\s,;:/])(?:20|21|23|69|80|110|143|161|ftp|telnet|tftp|http|pop3|imap|snmp)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), ["Service"],
+        Check("ENC-01", "Crypto", permit, r => ReviewEngine.Cleartext.IsMatch(ReviewEngine.ServiceText(r, pa)), ["Service"],
             "Replace cleartext protocols or document required protected transport and compensating controls.", "Service-name heuristic; encrypted tunnels and custom objects require review.");
-        Check("NET-05", "Network", permit, r => Regex.IsMatch(r.Get("Service"), @"(?:^|[-_\s,;:/])(?:22|3389|5900|5985|5986|8443|rdp|ssh|vnc|winrm)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), ["Service", source, dest],
+        Check("NET-05", "Network", permit, r => ReviewEngine.Admin.IsMatch(ReviewEngine.ServiceText(r, pa)), ["Service", source, dest],
             "Restrict administrative services (SSH, RDP, WinRM, VNC) to bastion/jump hosts with MFA.", "Administrative port exposure increases lateral movement and brute-force risk.");
-        Check("NET-06", "Network", permit, r => Regex.IsMatch(r.Get("Service"), @"(?:^|[-_\s,;:/])(?:135|137|138|139|389|445|1433|1434|1521|2049|3306|5432|6379|9200|27017|smb|ms-ds-smb|netbios|msrpc|rpc|ldap|mssql|mysql|postgres|postgresql|oracle|redis|mongodb|nfs|cifs)(?:[-_\s,;:/]|$)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)), ["Service", source, dest],
+        Check("NET-06", "Network", permit, r => ReviewEngine.LateralAndDb.IsMatch(ReviewEngine.ServiceText(r, pa)), ["Service", source, dest],
             "Isolate database, directory and file-sharing protocols (SMB, RPC, SQL, LDAP, NFS) to strictly scoped application tiers.", "Direct cross-zone database or SMB access enables ransomware propagation and data exfiltration.");
         Check("NET-07", "Network", permit, r => Is(r.Get(srcZone), "any", "all") || Is(r.Get(dstZone), "any", "all") || Is(r.Get("Negate Source"), "yes", "true", "enable") || Is(r.Get("Negate Destination"), "yes", "true", "enable"), [srcZone, dstZone],
             "Bind policies to explicit security zones/interfaces and replace negated permit selectors with positive allowlists.", "Any-zone policies and negated address selectors bypass zone-based segmentation boundaries.");
@@ -108,11 +116,17 @@ public static class Compliance
             "Review owner, purpose and observation period before retiring unused policies.", "Zero hits may reflect a reset or insufficient observation time.",
             r => !Is(r.Get(hitField), "unused") && !(decimal.TryParse(r.Get(hitField).Replace(",", ""), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var count) && count >= 0));
         var shadow = report.Tables["Shadowed Rules"];
-        checks.Add(new("NET-04", "Network", shadow.Count > 0 ? "Finding" : "Manual review", $"{shadow.Count} shadow candidates from available selectors.", "Verify full objects, rule order, negation and inherited scope before removing a policy.", "Complete effective rulebase and object/group definitions", string.Join(", ", shadow.Select(r => r.Name))));
+        checks.Add(new("NET-04", "Network", shadow.Count > 0 ? "Finding" : "Manual review", $"{shadow.Count} shadow candidates from available selectors.", "Verify full objects, rule order, negation and inherited scope before removing a policy.", "Complete effective rulebase and object/group definitions", string.Join(", ", shadow.Select(r => $"{r.Position}: {r.Name}")))
+        {
+            Positions = shadow.Select(r => r.Position).ToArray()
+        });
         var documented = active.Where(r => Is(r.Get("NIST Documented"), "yes", "no") || (r.Fields.ContainsKey("Description") && !Is(r.Get("Description"), "unknown", "not captured"))).ToList();
         var undocumented = documented.Where(r => Is(r.Get("NIST Documented"), "no") || (r.Fields.ContainsKey("Description") && r.Get("Description") == "")).ToList();
         checks.Add(new("REV-02", "Review", undocumented.Count > 0 ? "Finding" : documented.Count < active.Count || active.Count == 0 ? "Needs evidence" : "No finding",
-            $"{documented.Count}/{active.Count} policies include documentation evidence; {undocumented.Count} missing rationale.", "Record rule owner, business justification, approval and review date.", "Description or NIST Documented, plus approval/review records", string.Join(", ", undocumented.Select(r => r.Name))));
+            $"{documented.Count}/{active.Count} policies include documentation evidence; {undocumented.Count} missing rationale.", "Record rule owner, business justification, approval and review date.", "Description or NIST Documented, plus approval/review records", string.Join(", ", undocumented.Select(r => $"{r.Position}: {r.Name}")))
+        {
+            Positions = undocumented.Select(r => r.Position).ToArray()
+        });
         foreach (var key in new[] { "idle_timeout", "login_banner", "pwd_complexity", "mgmt_acls", "zone_protection" })
         {
             var check = report.Cis?.GetValueOrDefault(key);
@@ -129,7 +143,10 @@ public static class Compliance
             "Crypto" => f.Crypto,
             _ => f.Network
         },
-            c.Id, c.Status, c.Evidence, c.Recommendation, c.RequiredEvidence, c.AffectedRules, f.Source))).ToList();
+            c.Id, c.Status, c.Evidence, c.Recommendation, c.RequiredEvidence, c.AffectedRules, f.Source)
+        {
+            AffectedPositions = c.Positions
+        })).ToList();
     }
     public static List<FrameworkSummary> Summarize(IEnumerable<ComplianceRow> rows) => rows.GroupBy(r => r.Framework).Select(g => new FrameworkSummary(g.Key,
         g.Count(r => r.Status == "Finding"), g.Count(r => r.Status == "No finding"), g.Count(r => r.Status == "Needs evidence"), g.Count(r => r.Status == "Manual review"))).ToList();

@@ -509,6 +509,10 @@ public static class ReportDocumentExporter
 
     private static string EscapeCsv(string value)
     {
+        // A cell starting with =, +, - or @ runs as a formula when the CSV is opened in a spreadsheet.
+        // Plain numbers such as -1 are left alone.
+        if (value.Length > 0 && (value[0] is '=' or '+' or '@' or '\t' or '\r' || (value[0] == '-' && value.Length > 1 && !decimal.TryParse(value, System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out _))))
+            value = "'" + value;
         if (value.Contains(',') || value.Contains('"') || value.Contains('\n') || value.Contains('\r'))
             return "\"" + value.Replace("\"", "\"\"") + "\"";
         return value;

@@ -214,7 +214,7 @@ public static class PolicyReader
             }
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int j = 0; j < headers.Length; j++)
-                map[headers[j]] = fields[j];
+                map[headers[j]] = SecretRedactor.Redact(fields[j]);
             foreach (var column in absent)
                 map[column] = "unknown";
             rules.Add(new(rules.Count + 1, map));
@@ -258,6 +258,22 @@ public static class PolicyReader
             warnings.Add($"Renamed {renamed.Count} column header(s): {string.Join("; ", renamed.Take(MaxListedProblems))}{(renamed.Count > MaxListedProblems ? "; …" : "")}. The first column with a repeated name is the one the review reads.");
         return headers;
     }
+
+    /// <summary>Reads any CSV/XLSX as headers and rows, for side files such as hit-counter exports.</summary>
+    internal static (string[] Headers, List<(int Line, string[] Fields)> Rows) ReadTable(string path, CancellationToken token)
+    {
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        var table = extension is ".xlsx" or ".xlsm" ? ReadWorkbook(path, token)
+            : extension == ".csv" ? ReadCsv(path, token)
+            : throw new InvalidDataException($"'{extension}' files are not supported here. Use a CSV or XLSX export, or PAN-OS 'show rule-hit-count' output saved as .txt.");
+        var data = table.Rows.Where(r => r.Fields.Any(f => !string.IsNullOrWhiteSpace(f))).ToList();
+        if (data.Count < 2)
+            throw new InvalidDataException("The file has no header row and data rows.");
+        var headers = NormalizeHeaders(data[0].Fields, data.Skip(1).Select(r => r.Fields), []);
+        return (headers, data.Skip(1).Select(r => (r.Line, r.Fields)).ToList());
+    }
+
+    internal static Task<string> ReadTextAsync(string path, CancellationToken token) => ReadAllTextShared(path, token);
 
     // ---- File access ---------------------------------------------------------------------
 

@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -20,6 +21,26 @@ public class ReviewFlowTests
         await model.LoadAsync(Fixture("palo.csv"));
         Assert.True(model.HasReport);
         return model;
+    }
+
+    [AvaloniaFact]
+    public async Task Start_page_offers_one_way_in_until_a_file_is_reviewed()
+    {
+        var model = new MainViewModel();
+        Assert.Equal(0, model.ActiveWorkbenchTabIndex);
+        Assert.Equal("Rules", model.PageTitle);
+        Assert.True(model.ShowEmptyState);   // no empty grids or filters with nothing to choose
+        Assert.False(model.ShowPages);
+
+        model.OpenEvidenceGuideCommand.Execute(null);
+        Assert.False(model.ShowEmptyState);  // the Evidence guide has content before any import
+
+        model.ActiveWorkbenchTabIndex = 3;
+        Assert.True(model.ShowEmptyState);
+        await model.LoadAsync(Fixture("palo.csv"));
+        Assert.False(model.ShowEmptyState);
+        Assert.True(model.ShowPages);
+        Assert.Contains("Access scope", model.AlertTypeOptions);
     }
 
     [AvaloniaFact]
@@ -185,7 +206,7 @@ public class ReviewFlowTests
     }
 
     [AvaloniaFact]
-    public async Task Side_navigation_follows_the_review_tabs()
+    public async Task Side_navigation_is_the_only_page_selector()
     {
         var window = new MainWindow();
         try
@@ -197,6 +218,17 @@ public class ReviewFlowTests
             Dispatcher.UIThread.RunJobs();
             var nav = window.GetVisualDescendants().OfType<NavigationView>().First();
             Assert.Equal("Tab:3", (nav.SelectedItem as NavigationViewItem)?.Tag);
+            Assert.Equal("Review alerts", model.PageTitle);
+
+            // One entry per page and no Settings or duplicate "Policy Review" entry.
+            var tags = nav.MenuItems.Concat(nav.FooterMenuItems).OfType<NavigationViewItem>().Select(i => i.Tag as string).ToArray();
+            Assert.Equal(new[] { "Tab:0", "Tab:3", "Tab:1", "Tab:4", "Tab:2", "About" }, tags);
+
+            // The workspace keeps no tab strip of its own.
+            window.UpdateLayout();
+            var tabs = window.GetVisualDescendants().OfType<TabControl>().First(t => t.Name == "ReviewTabs");
+            var strip = tabs.GetVisualDescendants().OfType<ItemsPresenter>().First(p => p.Name == "PART_ItemsPresenter");
+            Assert.False(strip.IsVisible);
         }
         finally { window.Close(); }
     }

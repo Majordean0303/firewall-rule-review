@@ -16,8 +16,12 @@
             <Setter Property="VerticalAlignment" Value="Stretch"/>
             <Setter Property="Cursor" Value="Hand"/>
         </Style>
+        <!-- The side navigation picks the page, so the workspace shows no tab strip of its own. -->
+        <Style Selector="TabControl.workspace /template/ ItemsPresenter#PART_ItemsPresenter">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
         <Style Selector="TextBlock.badge">
-            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontSize" Value="12"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
         </Style>
     </UserControl.Styles>
@@ -26,7 +30,7 @@
         <!-- Header Bar -->
         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,12">
             <StackPanel Spacing="4" VerticalAlignment="Center">
-                <TextBlock Text="Policy review" Classes="pageTitle"/>
+                <TextBlock Text="{Binding PageTitle}" Classes="pageTitle"/>
                 <TextBlock Text="{Binding Filename}" Classes="secondary" TextTrimming="CharacterEllipsis"
                            ToolTip.Tip="{Binding Filename}"/>
             </StackPanel>
@@ -88,7 +92,7 @@
                                                 <TextBlock Text="{Binding Name}" FontWeight="Medium"/>
                                                 <TextBlock Grid.Column="1" Text="{Binding ScoreText}" FontWeight="SemiBold"/>
                                                 <ProgressBar Grid.Row="1" Grid.ColumnSpan="2" Minimum="0" Maximum="100" Value="{Binding Bar}" Height="4" Margin="0,4,0,2"/>
-                                                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="secondary" FontSize="11.5" Text="{Binding Note}" TextWrapping="Wrap"/>
+                                                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="secondary" FontSize="12" Text="{Binding Note}" TextWrapping="Wrap"/>
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
@@ -97,7 +101,10 @@
                         </Flyout>
                     </Button.Flyout>
                     <StackPanel Spacing="2">
-                        <TextBlock Classes="secondary" Text="Review score ▾"/>
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <TextBlock Classes="secondary" Text="Review score"/>
+                            <ui:SymbolIcon Symbol="ChevronDown" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                        </StackPanel>
                         <TextBlock Classes="metric" Text="{Binding SecurityScoreText}"/>
                     </StackPanel>
                 </Button>
@@ -129,9 +136,31 @@
         </Border>
 
         <!-- 5-Tab Workspace -->
-        <TabControl Grid.Row="3" Classes="workspace" Name="ReviewTabs" SelectedIndex="{Binding ActiveWorkbenchTabIndex}">
+        <!-- Before the first import: one clear way to start instead of empty grids and filters -->
+        <Border Grid.Row="3" Name="EmptyState" IsVisible="{Binding ShowEmptyState}" Classes="card" Padding="32">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="520" Spacing="16">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Open a policy export or configuration to start the review" Classes="sectionTitle" TextWrapping="Wrap" TextAlignment="Center"/>
+                    <TextBlock Classes="secondary" TextWrapping="Wrap" TextAlignment="Center"
+                               Text="Palo Alto PAN-OS or Fortinet FortiOS: CSV or XLSX policy export, PAN-OS brace-format capture or FortiOS configuration backup. The file is read only and never leaves this computer."/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                    <Button Classes="accent" Click="OpenPolicies" IsEnabled="{Binding !IsBusy}" Cursor="Hand">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ui:SymbolIcon Symbol="Folder" FontSize="14"/>
+                            <TextBlock Text="Open evidence…" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Content="What to collect" Command="{Binding OpenEvidenceGuideCommand}" Cursor="Hand"
+                            ToolTip.Tip="Commands and exports to gather from the firewall"/>
+                </StackPanel>
+                <TextBlock Classes="secondary" Text="You can also drop a file anywhere on this page. Ctrl+O opens, F5 reloads." HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+
+        <TabControl Grid.Row="3" Classes="workspace" Name="ReviewTabs" SelectedIndex="{Binding ActiveWorkbenchTabIndex}" IsVisible="{Binding ShowPages}">
             <TabItem Header="Rules">
-                <Grid ColumnDefinitions="2*,8,*" Margin="0,12,0,0">
+                <Grid ColumnDefinitions="2*,8,*">
                     <Grid RowDefinitions="Auto,Auto,*,Auto">
                         <Grid ColumnDefinitions="2*,3*,Auto,Auto" Margin="0,0,0,8">
                             <ComboBox Name="CategoryPicker" PlaceholderText="Rule view" ItemsSource="{Binding CategoryItems}" SelectedItem="{Binding SelectedCategoryItem}" HorizontalAlignment="Stretch" AutomationProperties.Name="Rule view">
@@ -227,7 +256,7 @@
                                 <Border Grid.Row="0" Classes="card" Padding="12,10" Margin="0,0,0,8">
                                     <StackPanel Spacing="4">
                                         <TextBlock Text="Device control-plane telemetry (NIST SP 800-41)" FontWeight="Medium" FontSize="12"/>
-                                        <TextBlock Text="{Binding ConfigurationEvidence}" TextWrapping="Wrap" FontFamily="{DynamicResource MonospaceFontFamily}" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                        <TextBlock Text="{Binding ConfigurationEvidence}" TextWrapping="Wrap" FontFamily="{DynamicResource MonospaceFontFamily}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                     </StackPanel>
                                 </Border>
                                 <DataGrid Grid.Row="1" ItemsSource="{Binding Benchmarks}" AutoGenerateColumns="False" IsReadOnly="True">
@@ -237,7 +266,7 @@
                                             <DataGridTemplateColumn.CellTemplate>
                                                 <DataTemplate>
                                                     <Border Background="{Binding StatusBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Status}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
+                                                        <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
                                                     </Border>
                                                 </DataTemplate>
                                             </DataGridTemplateColumn.CellTemplate>
@@ -252,17 +281,17 @@
             </TabItem>
 
             <TabItem Header="Compliance">
-                <Grid RowDefinitions="Auto,Auto,Auto,*" Margin="0,8,0,0">
+                <Grid RowDefinitions="Auto,Auto,Auto,*">
                     <Border Grid.Row="0" Classes="card" Padding="12,8" Margin="0,0,0,8">
                         <StackPanel Spacing="2">
-                            <TextBlock Text="{Binding AuditSummary}" FontWeight="Medium" FontSize="12.5"/>
-                            <TextBlock Text="{Binding AuditScope}" TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                            <TextBlock Text="{Binding AuditSummary}" FontWeight="Medium" FontSize="13"/>
+                            <TextBlock Text="{Binding AuditScope}" TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                         </StackPanel>
                     </Border>
 
                     <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
-                        <ComboBox ItemsSource="{Binding FrameworkOptions}" SelectedItem="{Binding SelectedFramework}" Width="360"/>
-                        <ComboBox ItemsSource="{Binding AuditStatusOptions}" SelectedItem="{Binding SelectedAuditStatus}" Width="200"/>
+                        <ComboBox ItemsSource="{Binding FrameworkOptions}" SelectedItem="{Binding SelectedFramework}" Width="360" AutomationProperties.Name="Framework"/>
+                        <ComboBox ItemsSource="{Binding AuditStatusOptions}" SelectedItem="{Binding SelectedAuditStatus}" Width="200" AutomationProperties.Name="Check status"/>
                     </StackPanel>
 
                     <Expander Grid.Row="2" Header="Framework totals" HorizontalAlignment="Stretch" Margin="0,0,0,8">
@@ -285,7 +314,7 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Background="{Binding StatusBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Status}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
+                                                <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
                                             </Border>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -333,7 +362,7 @@
             </TabItem>
 
             <TabItem Header="Evidence guide">
-                <Grid RowDefinitions="Auto,*" Margin="0,12,0,0">
+                <Grid RowDefinitions="Auto,*">
                     <DockPanel Margin="0,0,0,12">
                         <Button DockPanel.Dock="Right" Content="Save CSV template…" Click="SaveTemplate" ToolTip.Tip="Uses the import vendor. Auto-detect uses the Palo Alto template."/>
                         <WrapPanel>
@@ -362,10 +391,10 @@
             </TabItem>
 
             <TabItem Header="Review alerts">
-                <Grid RowDefinitions="Auto,Auto,*" Margin="0,8,0,0">
+                <Grid RowDefinitions="Auto,Auto,*">
                     <Border Grid.Row="0" Classes="card" Padding="12,8" Margin="0,0,0,8">
                         <StackPanel Spacing="2">
-                            <TextBlock Text="{Binding AlertSummary}" FontWeight="Medium" FontSize="12.5"/>
+                            <TextBlock Text="{Binding AlertSummary}" FontWeight="Medium" FontSize="13"/>
                         </StackPanel>
                     </Border>
 
@@ -383,7 +412,7 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Background="{Binding StatusBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Status}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
+                                                <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
                                             </Border>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -392,7 +421,7 @@
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border Background="{Binding SeverityBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Severity}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding SeverityBadgeForeground}"/>
+                                                <TextBlock Text="{Binding Severity}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding SeverityBadgeForeground}"/>
                                             </Border>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -440,7 +469,7 @@
             </TabItem>
 
             <TabItem Header="Reports">
-                <Grid ColumnDefinitions="*,12,2*" Margin="0,12,0,0">
+                <Grid ColumnDefinitions="*,12,2*">
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Spacing="8">
                             <TextBlock Classes="sectionTitle" Text="Export report"/>

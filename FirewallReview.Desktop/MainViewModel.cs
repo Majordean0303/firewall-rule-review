@@ -68,7 +68,23 @@ public partial class MainViewModel : UiOperation
     [ObservableProperty] private string _uiScaleText = "100% (Auto)";
     [ObservableProperty] private bool _isUpdateAvailable;
     [ObservableProperty] private string _availableUpdateText = string.Empty;
-    [ObservableProperty] private int _activeWorkbenchTabIndex = 2;
+    // Page shown by the side navigation: 0 Rules, 1 Compliance, 2 Evidence guide, 3 Review alerts, 4 Reports.
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PageTitle), nameof(ShowEmptyState), nameof(ShowPages))]
+    private int _activeWorkbenchTabIndex;
+
+    public string PageTitle => ActiveWorkbenchTabIndex switch
+    {
+        1 => "Compliance",
+        2 => "Evidence guide",
+        3 => "Review alerts",
+        4 => "Reports",
+        _ => "Rules"
+    };
+
+    /// <summary>Before the first import only the Evidence guide has content; every other page shows how to start.</summary>
+    public bool ShowEmptyState => !HasReport && ActiveWorkbenchTabIndex != 2;
+    public bool ShowPages => !ShowEmptyState;
 
     [ObservableProperty] private string selectedFramework = "All frameworks";
     [ObservableProperty] private string selectedAuditStatus = "All statuses";
@@ -264,7 +280,7 @@ public partial class MainViewModel : UiOperation
     public string[] VendorOptions { get; } = ["Auto-detect", "Palo Alto", "Fortinet"];
     [ObservableProperty] private int vendorIndex;
     [ObservableProperty] private string site = "Firewall review";
-    [ObservableProperty] private string filename = "No policy export loaded";
+    [ObservableProperty] private string filename = "No file open";
     [ObservableProperty] private string summary = "Open a policy export to begin.";
     [ObservableProperty] private string coverage = "Supports Palo Alto brace text, FortiOS configuration, CSV and XLSX. Compliance shows missing evidence and review findings.";
     [ObservableProperty] private string category = "";
@@ -595,6 +611,8 @@ public partial class MainViewModel : UiOperation
         else
             Category = "Master Sheet";
         OnPropertyChanged(nameof(HasReport));
+        OnPropertyChanged(nameof(ShowEmptyState));
+        OnPropertyChanged(nameof(ShowPages));
         OnPropertyChanged(nameof(Benchmarks));
         OnPropertyChanged(nameof(ConfigurationEvidence));
         OnPropertyChanged(nameof(CanAddHitCounters));

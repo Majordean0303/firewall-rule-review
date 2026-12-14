@@ -17,20 +17,24 @@ Changes for Firewall Rule Review are tracked independently from the other networ
 - Logging findings say what the export shows: no log forwarding profile, log-at-session-end turned off, or FortiOS `logtraffic utm` (security events only) instead of always "logging disabled".
 - The PAN-OS login banner and administrator idle timeout are read from `deviceconfig`, where PAN-OS stores them; an unset idle timeout is reported as the 60-minute default.
 - Secrets in imported policy fields are redacted when the file is read, so the inspector, every export and copied evidence show them as `[REDACTED]`. CSV exports prefix cells that would run as spreadsheet formulas.
+- One navigation: the side pane is the only page selector, in review order (Rules, Review alerts, Compliance, Reports, Evidence guide). The duplicate tab strip and the "Policy Review" entry that only repeated the current page are gone, and the page title names the page.
+- The app opens on Rules instead of the Evidence guide.
+- The Settings page is removed. Theme and zoom stay in the title bar and the site name and vendor next to **Open evidence…**; all four are still remembered between launches.
+- About is centred at a readable width like the rest of the suite, with a one-line build summary; the capability list that repeated the README is gone.
 - Shadow analysis of large rulebases is much faster; a 10,000-rule review takes about 10 seconds instead of over a minute.
 - Rule views in the Rules tab have plain names with counts (for example "No inspection profile (3)"); exports keep the original sheet names.
 - Findings in the rule inspector show as severity badges, and the compliance detail uses the same layout as the alert detail.
 
 ### Added
 - **Reload** button and F5 to read the last file again after changing the vendor or site name.
-- Drag a file onto the Policy review page to open it, or press Ctrl+O.
+- Drag a file onto any review page to open it, or press Ctrl+O.
 - **Show these rules** on review alerts and compliance checks opens the Rules tab with only the affected rules; a bar above the grid names the source and returns to all rules.
 - **Go to covering rule** on shadowed rules selects the earlier rule that covers it.
 - The Imported, High, Medium and Low figures above the tabs open the matching rules, and the review score opens a breakdown of its six domains.
 - **Add hit counters** reads rule usage counters from a policy list export (Policy ID or Name and Hit Count) or PAN-OS `show rule-hit-count` output and reviews the rules again. FortiOS configuration imports offer it straight after import, and Reload keeps the added counters.
 - Theme, interface scale, default site name and vendor are kept between launches.
 - Reports are named after the site, the rule view (for CSV) and the date, and the save confirmation offers **Open file** and **Show in folder**.
-- The side navigation follows the review's own tab strip.
+- Before the first import every review page shows one way to start (**Open evidence…** or **What to collect**) instead of empty grids and filters with nothing to choose.
 
 ## [2.1.0] - 2026-12-10
 

@@ -130,21 +130,18 @@ public class ThemeAndScaleTests
     }
 
     [AvaloniaFact]
-    public void Settings_theme_selection_and_title_bar_toggle_stay_in_sync()
+    public void Title_bar_theme_toggle_follows_the_app_theme()
     {
         var state = new AppState();
         var model = new FirewallReview.Desktop.MainViewModel(state, new UpdateService(), new NavigationService());
-        var settings = new SettingsViewModel(state, model);
 
-        settings.SelectedThemeIndex = 2;
+        state.SetTheme(2);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        Assert.Equal(2, state.CurrentThemeIndex);
         Assert.Equal("Light Mode", model.ThemeButtonText);
 
         model.ToggleThemeCommand.Execute(null);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Equal(1, state.CurrentThemeIndex);
-        Assert.Equal(1, settings.SelectedThemeIndex);
         Assert.Equal("Dark Mode", model.ThemeButtonText);
     }
 

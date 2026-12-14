@@ -1,6 +1,6 @@
 # Manual test checklist (post-2.1.0 improvements)
 
-Automated tests cover the import, logic and view-model behaviour (92 core, 39 UI). This list covers what only a person on a real Windows desktop, with real firewall captures, can check. Run it against a Release build of `FirewallReview.Desktop`.
+Automated tests cover the import, logic and view-model behaviour (92 core, 40 UI). This list covers what only a person on a real Windows desktop, with real firewall captures, can check. Run it against a Release build of `FirewallReview.Desktop`.
 
 Sample files: `FirewallReview.Tests/Fixtures/palo.csv`, `forti.csv` and `panos.txt`. For "edited copy" steps, copy a sample to a test folder and change it in a text editor.
 
@@ -9,8 +9,8 @@ Tick each box; note anything that looks wrong next to it.
 ## 1. Opening files
 
 - [ ] **Open evidence** opens the picker; the filter lists CSV, XLSX, TXT, CONF, CFG, LOG and XML, and **All files** shows everything.
-- [ ] **Ctrl+O** opens the picker from Rules, Compliance, Settings and About.
-- [ ] Drag `palo.csv` from File Explorer onto the Policy review page: a dashed "Drop to review this file" overlay appears, and dropping imports the file.
+- [ ] **Ctrl+O** opens the picker from Rules, Compliance and About.
+- [ ] Drag `palo.csv` from File Explorer onto any review page (or the start page): a dashed "Drop to review this file" overlay appears, and dropping imports the file.
 - [ ] Drag two files at once: the first is reviewed and the status line says the other was ignored.
 - [ ] Drag a file away without dropping: the overlay disappears.
 - [ ] Drag an attachment straight from Outlook or a file from a browser download bar: you get a clear "drop a file saved on this computer" message, not a crash.
@@ -90,3 +90,13 @@ These need real exports from your firewalls; the fixtures are synthetic.
 
 - [ ] Build an installer with the release script and install over v2.1.0: the upgrade succeeds and saved preferences start working from the first launch.
 - [ ] The installed app imports and exports as above (not only the build output folder).
+
+## 10. Navigation and start page
+
+- [ ] On first launch the app opens on **Rules** with a single start panel: **Open evidence…** and **What to collect**. No grids, filters or empty dropdowns are shown before a file is open.
+- [ ] **Review alerts**, **Compliance** and **Reports** show the same start panel until a file is reviewed; **Evidence guide** shows its commands straight away.
+- [ ] The side pane is the only page selector: there is no second tab strip under the score row, and the page title (Rules, Review alerts, Compliance, Reports, Evidence guide) matches the selected entry.
+- [ ] **Show these rules** on an alert or compliance check moves the side pane selection to **Rules**.
+- [ ] There is no Settings entry. Change the theme and zoom from the title bar, the site name and vendor next to **Open evidence…**, then restart: all four are kept.
+- [ ] **About** sits centred at a readable width at full screen and at 1024 px wide; **Check for updates**, **Releases**, **Open logs folder** and the release history toggle all work.
+- [ ] Every dropdown lists options: rule views, framework, check status, alert type, severity and status.

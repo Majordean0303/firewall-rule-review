@@ -36,6 +36,14 @@ Changes for Firewall Rule Review are tracked independently from the other networ
 - Reports are named after the site, the rule view (for CSV) and the date, and the save confirmation offers **Open file** and **Show in folder**.
 - Before the first import every review page shows one way to start (**Open evidence…** or **What to collect**) instead of empty grids and filters with nothing to choose.
 
+### Fixed
+- A CSV with a quote that is never closed is refused with the line number instead of silently losing every row after it.
+- Hit counters never cross a vsys or VDOM: a counter from another scope, or one that cannot be told apart from rules with the same name or policy ID, leaves the rule unknown. FortiOS counters match by policy ID first, and counter files may carry a VDOM or Virtual System column.
+- Palo Alto exports without Application or URL Category evidence report the service and any-address checks as Needs evidence instead of passing them.
+- A FortiOS value ending in an escaped backslash no longer swallows the policies after it.
+- CSV exports with a blank first line, and exports saved as Western European (non-UTF-8) text, are read correctly; the latter is noted on import.
+- A failed or cancelled open no longer relabels the review on screen or drops the hit counters added for it.
+
 ## [2.1.0] - 2026-12-10
 
 ### Added

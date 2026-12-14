@@ -295,6 +295,19 @@ public static class ReviewEngine
             return list.Count == 0 ? "None" : list.Count <= 15 ? string.Join(", ", list) : string.Join(", ", list.Take(15)) + $" (+{list.Count - 15} more)";
         }
 
+        // Palo Alto: Application and URL Category narrow the any checks and name the real ports behind
+        // application-default. When an export lacks them, a clean result would be a guess, so it is a gap instead.
+        bool Unknown(string v) => v.Length == 0 || Eq(v, "unknown");
+        bool AnyValue(string v) => Eq(v, "any") || Eq(v, "all") || Eq(v, "0.0.0.0/0") || Eq(v, "::/0");
+        bool OpenOrUnknown(string v) => Eq(v, "any") || Unknown(v);
+        bool AppUrlGap(PolicyRule r) => pa && OpenOrUnknown(r.Get("Application")) && OpenOrUnknown(r.Get("URL Category")) &&
+            (Unknown(r.Get("Application")) || Unknown(r.Get("URL Category")));
+        bool ServiceOpen(PolicyRule r) => AnyValue(r.Get("Service")) || (pa && Eq(r.Get("Service"), "application-default"));
+        var dstGap = permit.Any(r => AppUrlGap(r) && AnyValue(r.Get(pa ? "Destination Address" : "Destination")));
+        var svcGap = permit.Any(r => AppUrlGap(r) && ServiceOpen(r));
+        var quadGap = permit.Any(r => AppUrlGap(r) && ServiceOpen(r) && AnyValue(r.Get(pa ? "Source Address" : "Source")) && AnyValue(r.Get(pa ? "Destination Address" : "Destination")));
+        var appGap = pa && permit.Any(r => Unknown(r.Get("Application")));
+
         var alerts = new List<SecurityAlert>();
         void AddRuleAlert(string id, string severity, string category, string title, List<PolicyRule> flagged, string observation, string impact, string recommendation, string cli, string dataPoints, bool needsEvidence = false)
         {
@@ -311,7 +324,8 @@ public static class ReviewEngine
             "The captured selectors may permit a wider range of connections than the rule owner intended.",
             "Confirm the intended endpoints, zones and services with the owner before narrowing the rule.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Source Address, Destination Address, Service, Application, Action");
+            "Source Address, Destination Address, Service, Application, Action",
+            quadGap);
 
         var srcAny = report.Tables["Source Any Rules"];
         AddRuleAlert("ALT-NET-002", "High", "Access scope", "Any source address", srcAny,
@@ -327,7 +341,8 @@ public static class ReviewEngine
             "Traffic can match destinations outside the intended server set within the rule’s other constraints.",
             "Check the destination objects and application restrictions against the approved service.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            pa ? "Destination Address, Application, URL Category" : "Destination (dstaddr), Action");
+            pa ? "Destination Address, Application, URL Category" : "Destination (dstaddr), Action",
+            dstGap);
 
         var svcAny = report.Tables["Service Any Rules"];
         AddRuleAlert("ALT-NET-004", "High", "Access scope", "Broad service selector", svcAny,
@@ -335,7 +350,8 @@ public static class ReviewEngine
             "A broad service selector can admit services beyond those required by the application.",
             "Document the required applications and service ports, then compare them with the rule.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Service, Application, Action");
+            "Service, Application, Action",
+            svcGap);
 
         var admin = report.Tables["Admin Ports"];
         AddRuleAlert("ALT-NET-005", "High", "Service exposure", "Administrative service permitted", admin,
@@ -343,7 +359,8 @@ public static class ReviewEngine
             "Management services can be reachable from unintended clients when source and zone restrictions are too broad.",
             "Check the source networks, bastion hosts and authentication controls for each match.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Service (22, 3389, 5900, 5985, 5986, 8443, ssh, rdp, winrm, vnc)");
+            pa ? "Service and Application (22, 3389, 5900, 5985, 5986, 8443, ssh, rdp, winrm, vnc)" : "Service (22, 3389, 5900, 5985, 5986, 8443, ssh, rdp, winrm, vnc)",
+            appGap);
 
         var latDb = report.Tables["Lateral & DB Ports"];
         AddRuleAlert("ALT-NET-006", "High", "Service exposure", "Database or infrastructure service permitted", latDb,
@@ -351,7 +368,8 @@ public static class ReviewEngine
             "Access from an unintended network can expose data or administrative interfaces.",
             "Verify the initiating application, destination server and approved service for each rule.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Service (SMB/445, RPC/135, NetBIOS, LDAP/389, MSSQL, MySQL, PostgreSQL, Oracle, Redis, NFS)");
+            pa ? "Service and Application (SMB/445, RPC/135, NetBIOS, LDAP/389, MSSQL, MySQL, PostgreSQL, Oracle, Redis, NFS)" : "Service (SMB/445, RPC/135, NetBIOS, LDAP/389, MSSQL, MySQL, PostgreSQL, Oracle, Redis, NFS)",
+            appGap);
 
         var zoneAny = report.Tables["Zone Any Rules"];
         AddRuleAlert("ALT-NET-007", "High", "Access scope", "Wildcard zone or interface", zoneAny,
@@ -385,7 +403,8 @@ public static class ReviewEngine
             "Port and service names alone cannot establish whether a session used encryption.",
             "Verify the protocol version and encryption in traffic evidence before changing the rule.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Service (http, ftp, telnet, tftp, pop3, imap, snmp, ports 21, 23, 69, 80, 110, 143, 161)");
+            pa ? "Service and Application (http, ftp, telnet, tftp, pop3, imap, snmp, ports 21, 23, 69, 80, 110, 143, 161)" : "Service (http, ftp, telnet, tftp, pop3, imap, snmp, ports 21, 23, 69, 80, 110, 143, 161)",
+            appGap);
 
         var appBypass = report.Tables["App-ID Bypass"];
         AddRuleAlert("ALT-THR-003", "Medium", "Traffic inspection", "Broad application or service match", appBypass,

@@ -86,15 +86,16 @@ public static class PolicyReader
     // ---- Tabular exports -----------------------------------------------------------------
 
     private sealed record RawRow(int Line, string[] Fields);
-    private sealed record RawTable(List<RawRow> Rows, List<string> Problems);
+    private sealed record RawTable(List<RawRow> Rows, List<string> Problems, string? EncodingNote = null);
 
     private static RawTable ReadCsv(string path, CancellationToken token)
     {
         var rows = new List<RawRow>();
         var problems = new List<string>();
-        var delimiter = SniffDelimiter(path);
+        var encoding = DetectTextEncoding(path, token);
+        var delimiter = SniffDelimiter(path, encoding);
         using var stream = OpenShared(path);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: true);
         using var parser = new TextFieldParser(reader);
         parser.SetDelimiters(delimiter);
         parser.HasFieldsEnclosedInQuotes = true;
@@ -111,19 +112,71 @@ public static class PolicyReader
             }
             catch (MalformedLineException ex)
             {
+                // An opening quote that is never closed makes the parser read on to the end of the file looking
+                // for it, so every later row would be lost while the warning named one line. Refuse instead.
+                var next = parser.LineNumber;
+                if ((next < 0 && ex.LineNumber < CountLines(path, encoding)) || next > ex.LineNumber + 1)
+                    throw new InvalidDataException($"Line {ex.LineNumber} opens a quoted value that is never closed, so the rows after it cannot be read reliably. Fix the quotes on that line or export the policies again, then open the file again.");
                 problems.Add($"line {ex.LineNumber} (unbalanced quotes)");
             }
             if (rows.Count > MaxRules + 1)
                 throw new InvalidDataException("The export has more than 100,000 rules. Export one rulebase or virtual system at a time.");
         }
-        return new(rows, problems);
+        return new(rows, problems, encoding.CodePage == Encoding.Latin1.CodePage
+            ? "The file is not UTF-8 text, so it was read as Western European (Latin-1). If names with accented letters look wrong, save the export as CSV UTF-8 and open it again."
+            : null);
     }
 
-    private static string SniffDelimiter(string path)
+    /// <summary>UTF-8 (with or without a byte-order mark) when every byte sequence is valid; otherwise Latin-1,
+    /// which is how Excel's plain "CSV" is saved on Western European Windows systems.</summary>
+    private static Encoding DetectTextEncoding(string path, CancellationToken token)
+    {
+        var strict = new UTF8Encoding(false, throwOnInvalidBytes: true).GetDecoder();
+        using var stream = OpenShared(path);
+        var bytes = new byte[81920];
+        var chars = new char[strict.GetCharCount(bytes, 0, bytes.Length, flush: false) + 8];
+        int read;
+        try
+        {
+            while ((read = stream.Read(bytes, 0, bytes.Length)) > 0)
+            {
+                token.ThrowIfCancellationRequested();
+                strict.GetChars(bytes, 0, read, chars, 0, flush: false);
+            }
+            strict.GetChars(bytes, 0, 0, chars, 0, flush: true);
+            return Encoding.UTF8;
+        }
+        catch (DecoderFallbackException)
+        {
+            return Encoding.Latin1;
+        }
+    }
+
+    private static int CountLines(string path, Encoding encoding)
     {
         using var stream = OpenShared(path);
-        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-        var first = reader.ReadLine() ?? "";
+        using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: true);
+        int count = 0;
+        string? line;
+        int lastNonBlank = 0;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            count++;
+            if (line.Trim().Length > 0)
+                lastNonBlank = count;
+        }
+        return lastNonBlank;
+    }
+
+    private static string SniffDelimiter(string path, Encoding encoding)
+    {
+        using var stream = OpenShared(path);
+        using var reader = new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: true);
+        // Guess from the first line with content: exports sometimes start with a blank line.
+        string? line;
+        var first = "";
+        while ((line = reader.ReadLine()) is not null)
+            if (line.Trim().Length > 0) { first = line; break; }
         int Count(char c) => first.Count(ch => ch == c);
         // Excel in many European locales saves "CSV" with semicolons; some tools use tabs.
         var best = new[] { ',', ';', '\t' }.OrderByDescending(Count).First();
@@ -165,6 +218,8 @@ public static class PolicyReader
     private static PolicyInput Build(RawTable table, FirewallVendor vendor, CancellationToken token)
     {
         var warnings = new List<string>();
+        if (table.EncodingNote is { } encodingNote)
+            warnings.Add(encodingNote);
         var problems = new List<string>(table.Problems);
         var data = table.Rows.Where(r => r.Fields.Any(f => !string.IsNullOrWhiteSpace(f))).ToList();
         if (data.Count == 0)

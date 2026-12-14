@@ -167,9 +167,14 @@ public static class PanosParser
         {
             token.ThrowIfCancellationRequested();
             var hitEntries = hits.Where(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
-            var match = hitEntries.LastOrDefault(h => h.Scope.Equals(scope, StringComparison.OrdinalIgnoreCase));
-            if (match.Name is null && hitEntries.Count > 0 && (contexts.Count == 1 || hitEntries.All(h => h.Scope is "-" or "")))
-                match = hitEntries[^1];
+            var match = scope.Length == 0 ? default : hitEntries.LastOrDefault(h => h.Scope.Equals(scope, StringComparison.OrdinalIgnoreCase));
+            if (match.Name is null)
+            {
+                // A line from another vsys never applies; lines without a scope apply only when they agree.
+                var compatible = hitEntries.Where(h => HitCounterMerge.ScopesAgree(h.Scope, scope)).ToList();
+                if (compatible.Count > 0 && compatible.Select(h => (h.Count, h.Last)).Distinct().Count() == 1)
+                    match = compatible[^1];
+            }
             var observed = match.Name is not null;
             var hit = (match.Count, match.Last);
             var ruleName = Get(data, "disabled") == "yes" ? name + "_Disabled" : name;
@@ -179,6 +184,7 @@ public static class PanosParser
             {
                 ["Name"] = ruleName,
                 ["Rulebase"] = context,
+                ["Scope"] = scope.Length > 0 ? scope : "-",
                 ["Disabled"] = Get(data, "disabled", "no"),
                 ["Negate Source"] = Get(data, "negate-source", "no"),
                 ["Negate Destination"] = Get(data, "negate-destination", "no"),

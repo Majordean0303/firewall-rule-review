@@ -100,3 +100,12 @@ These need real exports from your firewalls; the fixtures are synthetic.
 - [ ] There is no Settings entry. Change the theme and zoom from the title bar, the site name and vendor next to **Open evidence…**, then restart: all four are kept.
 - [ ] **About** sits centred at a readable width at full screen and at 1024 px wide; **Check for updates**, **Releases**, **Open logs folder** and the release history toggle all work.
 - [ ] Every dropdown lists options: rule views, framework, check status, alert type, severity and status.
+
+## 11. Fixes from the code review
+
+- [ ] Open a CSV where one cell starts with a quote that is never closed: the import is refused and names the line; nothing is half-imported.
+- [ ] Save a policy export from Excel as plain "CSV" (not UTF-8) with an accented rule name: the name reads correctly and the notice says it was read as Western European text.
+- [ ] Multi-vsys PAN-OS capture: add `show rule-hit-count` output for vsys1 only; rules in other vsys stay without a counter.
+- [ ] FortiOS backup with VDOMs that reuse policy IDs: a counter file without a VDOM column is refused and asks for one; with a VDOM column each policy gets its own counter.
+- [ ] Palo Alto CSV without an Application column: the administrative, database and cleartext alerts show Needs evidence, not Pass.
+- [ ] Open a review, then try a file that does not exist: the header still names the first file, and **Add hit counters…** applies to the review on screen.

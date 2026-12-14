@@ -15,9 +15,15 @@ public static class FortiConfigParser
     private static bool HasOpenQuote(string text)
     {
         bool open = false;
-        for (int i = 0; i < text.Length; i++)
-            if (text[i] == '"' && (i == 0 || text[i - 1] != '\\'))
+        int backslashes = 0;
+        foreach (var ch in text)
+        {
+            // FortiOS writes \" for a quote inside a value and \\ for a backslash, so a quote preceded by an
+            // even run of backslashes (as in "share \\srv\\") still closes the value.
+            if (ch == '"' && backslashes % 2 == 0)
                 open = !open;
+            backslashes = ch == '\\' ? backslashes + 1 : 0;
+        }
         return open;
     }
     public static PolicyInput Parse(string raw, CancellationToken token = default)

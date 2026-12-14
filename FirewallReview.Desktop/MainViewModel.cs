@@ -309,6 +309,9 @@ public partial class MainViewModel : UiOperation
     private string? _lastExportPath;
     private PolicyInput? _input;
     private string? _hitCounterPath;
+    // The file whose review is on screen. Unlike _lastPath it is not changed by an open that fails or is cancelled,
+    // so the header, exports and added hit counters always describe the rules shown.
+    private string? _shownPath;
     [ObservableProperty] private bool isNoticeOpen;
     [ObservableProperty] private string noticeTitle = "";
     [ObservableProperty] private string noticeMessage = "";
@@ -500,8 +503,8 @@ public partial class MainViewModel : UiOperation
     {
         if (IsBusy)
             return Task.CompletedTask;
-        if (!string.Equals(_lastPath, path, StringComparison.OrdinalIgnoreCase))
-            _hitCounterPath = null;
+        // Reload retries the file last tried (for example after choosing the vendor it could not detect). The file
+        // on screen and its hit counters change only once a file is reviewed: see _shownPath.
         _lastPath = path;
         OnPropertyChanged(nameof(CanReload));
         OnPropertyChanged(nameof(ReloadTip));
@@ -515,23 +518,26 @@ public partial class MainViewModel : UiOperation
         var vendor = VendorIndex == 1 ? FirewallVendor.PaloAlto : VendorIndex == 2 ? FirewallVendor.Fortinet : FirewallVendor.Auto;
         var input = await Task.Run(() => PolicyReader.ReadAsync(path, vendor, token), token);
         var notes = new List<string>(input.ImportWarnings);
-        // Reload keeps counters added earlier for this file.
-        if (_hitCounterPath is not null)
+        // Reload keeps counters added earlier for this file; another file starts without them.
+        var counterPath = string.Equals(_shownPath, path, StringComparison.OrdinalIgnoreCase) ? _hitCounterPath : null;
+        if (counterPath is not null)
         {
             try
             {
-                input = (await HitCounterMerge.ApplyAsync(input, _hitCounterPath, token)).Input;
+                input = (await HitCounterMerge.ApplyAsync(input, counterPath, token)).Input;
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
             {
-                notes.Add($"Hit counters from {Path.GetFileName(_hitCounterPath)} could not be added again: {ex.Message}");
-                _hitCounterPath = null;
+                notes.Add($"Hit counters from {Path.GetFileName(counterPath)} could not be added again: {ex.Message}");
+                counterPath = null;
             }
         }
         Status = $"Reviewing {input.Rules.Count:N0} rules…";
         var report = await Task.Run(() => ReviewEngine.Analyze(input, Site, token), token);
         token.ThrowIfCancellationRequested();
         _input = input;
+        _shownPath = path;
+        _hitCounterPath = counterPath;
         ApplyReport(report, path);
         ActiveWorkbenchTabIndex = 0;
 
@@ -621,7 +627,7 @@ public partial class MainViewModel : UiOperation
     /// <summary>Adds rule usage counters from a separate export and reviews again.</summary>
     public Task AddHitCountersAsync(string path) => RunAsync(async token =>
     {
-        if (_input is null || _lastPath is null)
+        if (_input is null || _shownPath is null)
             throw new InvalidOperationException("Open a policy export first.");
         Status = $"Reading hit counters from {Path.GetFileName(path)}…";
         var merged = await HitCounterMerge.ApplyAsync(_input, path, token);
@@ -630,7 +636,7 @@ public partial class MainViewModel : UiOperation
         _input = merged.Input;
         _hitCounterPath = path;
         var tab = ActiveWorkbenchTabIndex;
-        ApplyReport(report, _lastPath);
+        ApplyReport(report, _shownPath);
         ActiveWorkbenchTabIndex = tab;
         var message = $"{merged.MatchedRules:N0} of {report.Rules.Count:N0} rules now have a hit counter from {Path.GetFileName(path)}.";
         if (merged.UnmatchedNames.Count > 0)

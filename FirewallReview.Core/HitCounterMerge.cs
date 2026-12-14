@@ -15,6 +15,7 @@ public static class HitCounterMerge
     private static readonly string[] NameColumns = ["Name", "Rule Name", "Policy Name", "Rule"];
     private static readonly string[] CountColumns = ["Hit Count", "Hits", "Rule Usage Hit Count", "Rule Usage Rule Usage", "Hit count"];
     private static readonly string[] LastColumns = ["Last Hit Date", "Last Hit", "Last Used", "Rule Usage Last Hit"];
+    private static readonly string[] ScopeColumns = ["VDOM", "Virtual System", "Vsys", "Device Group", "Scope"];
 
     private sealed record Counter(string? Id, string? Name, string? Scope, string Count, string? Last);
 
@@ -34,12 +35,17 @@ public static class HitCounterMerge
         var pa = input.Vendor == FirewallVendor.PaloAlto;
         var countField = pa ? "Rule Usage Hit Count" : "Hit Count";
         var used = new HashSet<Counter>();
+        var clashes = new List<string>();
+        var byId = counters.Any(c => c.Id is not null);
+        // How many imported rules share each ID or name: a counter without a scope cannot be pinned to one of them.
+        var keyCounts = input.Rules.GroupBy(r => Key(r, pa, byId), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         int matched = 0;
         var rules = new List<PolicyRule>(input.Rules.Count);
         foreach (var rule in input.Rules)
         {
             token.ThrowIfCancellationRequested();
-            var counter = Match(rule, counters, pa);
+            var counter = Match(rule, counters, pa, byId, keyCounts, clashes);
             if (counter is null)
             {
                 rules.Add(rule);
@@ -57,6 +63,8 @@ public static class HitCounterMerge
                 fields["Last Hit Date"] = last.Trim();
             rules.Add(rule with { Fields = fields });
         }
+        if (matched == 0 && clashes.Count > 0)
+            throw new InvalidDataException($"The counter rows could not be matched to one rule each: {string.Join(", ", clashes.Distinct().Take(8))} appear in more than one {(pa ? "vsys or rulebase" : "VDOM")}. Add a {(pa ? "Virtual System" : "VDOM")} column, or export the counters for one {(pa ? "vsys" : "VDOM")} at a time.");
         if (matched == 0)
             throw new InvalidDataException("None of the counter rows matched an imported rule. Check that the export comes from the same firewall and VDOM or vsys, and that it has a Policy ID or Name column.");
 
@@ -64,37 +72,73 @@ public static class HitCounterMerge
         var notes = input.CoverageNotes.Where(n => n != UnknownCountersNote).ToList();
         notes.Add($"Hit counters added from {Path.GetFileName(path)}: {matched} of {input.Rules.Count} rules matched." +
             (unmatched.Count > 0 ? $" {unmatched.Count} counter row(s) matched no imported rule ({string.Join(", ", unmatched.Take(8))}{(unmatched.Count > 8 ? ", …" : "")})." : "") +
+            (clashes.Count > 0 ? $" {clashes.Distinct().Count()} rule name(s) or ID(s) were left unknown because their counters could not be told apart ({string.Join(", ", clashes.Distinct().Take(8))})." : "") +
             (matched < input.Rules.Count ? " Rules without a counter remain unknown." : ""));
         return new(input with { Rules = rules, CoverageNotes = notes }, matched, counters.Count, unmatched);
     }
 
-    private static Counter? Match(PolicyRule rule, List<Counter> counters, bool pa)
+    /// <summary>True when the two scopes (vsys, device group or VDOM) can be the same place: equal, or one is not recorded.</summary>
+    internal static bool ScopesAgree(string? a, string? b) =>
+        string.IsNullOrWhiteSpace(a) || a.Trim() == "-" || string.IsNullOrWhiteSpace(b) || b.Trim() == "-" ||
+        a.Trim().Equals(b.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private static string RuleName(PolicyRule rule, bool pa)
     {
-        var id = rule.Get("Policy");
-        if (!pa && id.Length > 0 && counters.FirstOrDefault(c => c.Id is { } cid && cid.Trim() == id) is { } byId)
-            return byId;
         var name = rule.Name;
         if (pa && name.EndsWith("_Disabled", StringComparison.OrdinalIgnoreCase) && rule.Get("Disabled").Equals("yes", StringComparison.OrdinalIgnoreCase))
             name = name[..^"_Disabled".Length];
-        var byName = counters.Where(c => c.Name is { } n && n.Trim().Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (byName.Count <= 1)
-            return byName.FirstOrDefault();
-        var scope = rule.Get("Rulebase").Split(' ')[0];
-        return byName.FirstOrDefault(c => c.Scope is { } s && s.Equals(scope, StringComparison.OrdinalIgnoreCase)) ?? byName[^1];
+        return name;
+    }
+
+    private static string Scope(PolicyRule rule, bool pa) => rule.Get(pa ? "Scope" : "VDOM");
+
+    // FortiOS rules are matched by policy ID when the counter file has one; otherwise by name.
+    private static string Key(PolicyRule rule, bool pa, bool byId) =>
+        !pa && byId && rule.Get("Policy").Length > 0 ? "id:" + rule.Get("Policy") : "name:" + RuleName(rule, pa);
+
+    private static Counter? Match(PolicyRule rule, List<Counter> counters, bool pa, bool byId, Dictionary<string, int> keyCounts, List<string> clashes)
+    {
+        var key = Key(rule, pa, byId);
+        var name = RuleName(rule, pa);
+        bool SameName(Counter c) => c.Name is { } n && n.Equals(name, StringComparison.OrdinalIgnoreCase);
+        // When both the rule and the counter row carry a policy ID, the ID decides; a row without one may match by name.
+        var candidates = key.StartsWith("id:", StringComparison.Ordinal)
+            ? counters.Where(c => c.Id is { } id ? id == rule.Get("Policy") : SameName(c))
+            : counters.Where(SameName);
+        var scope = Scope(rule, pa);
+        var compatible = candidates.Where(c => ScopesAgree(c.Scope, scope)).ToList();
+        if (compatible.Count == 0)
+            return null;
+        var exact = scope.Length == 0 ? [] : compatible.Where(c => c.Scope is { } s && s.Equals(scope, StringComparison.OrdinalIgnoreCase)).ToList();
+        var label = key[(key.IndexOf(':') + 1)..];
+        // Counters with no scope cannot tell apart several rules with the same ID or name (two VDOMs, two vsys).
+        if (exact.Count == 0 && keyCounts.GetValueOrDefault(key) > 1)
+        {
+            clashes.Add(label);
+            return null;
+        }
+        var pool = exact.Count > 0 ? exact : compatible;
+        // Repeated rows that disagree (for example 0 and 9000 hits) leave the rule unknown instead of picking one.
+        if (pool.Select(c => (c.Count.Trim(), c.Last?.Trim())).Distinct().Count() > 1)
+        {
+            clashes.Add(label);
+            return null;
+        }
+        return pool[^1];
     }
 
     private static List<Counter> ReadCounterTable(string path, CancellationToken token)
     {
         var (headers, rows) = PolicyReader.ReadTable(path, token);
         int Find(string[] names) => Array.FindIndex(headers, h => names.Contains(h, StringComparer.OrdinalIgnoreCase));
-        int id = Find(IdColumns), name = Find(NameColumns), count = Find(CountColumns), last = Find(LastColumns);
+        int id = Find(IdColumns), name = Find(NameColumns), count = Find(CountColumns), last = Find(LastColumns), scope = Find(ScopeColumns);
         if (count < 0)
             throw new InvalidDataException($"The file has no hit-count column. Expected one of: {string.Join(", ", CountColumns)}.");
         if (id < 0 && name < 0)
             throw new InvalidDataException("The file has no column that identifies the rule. Expected a Policy ID or Name column.");
         string? Cell(string[] f, int i) => i >= 0 && i < f.Length && f[i].Trim().Length > 0 ? f[i].Trim() : null;
         return rows.Where(r => Cell(r.Fields, count) is not null)
-            .Select(r => new Counter(Cell(r.Fields, id), Cell(r.Fields, name), null, Cell(r.Fields, count)!, Cell(r.Fields, last)))
+            .Select(r => new Counter(Cell(r.Fields, id), Cell(r.Fields, name), Cell(r.Fields, scope), Cell(r.Fields, count)!, Cell(r.Fields, last)))
             .ToList();
     }
 }

@@ -2,7 +2,7 @@
 
 # Firewall Rule Review
 
-[![Release Version](https://img.shields.io/badge/version-2.1.0-blue.svg)](CHANGELOG.md)
+[![Release Version](https://img.shields.io/badge/version-2.2.0-blue.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20|%20macOS%20|%20Linux-lightgrey.svg)](#downloads)
 [![Vendors](https://img.shields.io/badge/vendors-Palo%20Alto%20|%20Fortinet-red.svg)](#what-to-capture)
 [![License](https://img.shields.io/badge/license-Freeware%20EULA-green.svg)](EULA.txt)
@@ -16,14 +16,15 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 
 ![Policy review in dark mode with the rule list, risk markers and the selected rule's captured fields](assets/screenshots/policy-review-dark.png)
 
-*Policy review in v2.1.0 with the bundled eight-rule synthetic Palo Alto sample. The strip shows the review score and risk counts; the inspector on the right shows the findings and captured fields for the selected rule.*
+*Rules in v2.2.0 with the bundled eight-rule synthetic Palo Alto sample. The strip shows the review score and risk counts; the inspector on the right shows the findings and captured fields for the selected rule.*
 
 > [!NOTE]
-> **What's New in v2.1.0** (10 December 2026)
-> - **Refreshed desktop interface**: compact title bar, collapsible navigation, live zoom and automatic scaling on high-DPI laptop displays.
-> - **Settings and About & System pages**: System / Dark / Light themes, interface scale presets, default import preferences, release history and support links.
-> - **Verified in-app updates**: a startup check shows an **Update** button in the title bar; installers are downloaded only from this repository and checked against their SHA-256 checksum before a silent upgrade.
-> - **Wider secret redaction and two new review alerts**: disabled-rule retention and missing hit counters, for 20 checks in seven alert types.
+> **What's New in v2.2.0** (15 December 2026)
+> - **Missing evidence is never a pass**: blank cells, missing columns, unknown rule status or action, and IPv6 addresses are reviewed and reported as **Needs evidence** instead of passing. A grade of A or B needs at least 70% evidence confidence.
+> - **More accurate shadowing and hit counters**: PAN-OS rule types, FortiOS IPv6 and negation are respected; counters never cross a vsys or VDOM. Large rulebases review several times faster.
+> - **Tolerant imports**: rows that cannot be read are skipped and listed, title rows and merged cells are handled, and the notice bar explains every problem with the next step. **Add hit counters** and **Reload** are new.
+> - **One navigation and a start page**: the side pane is the only page selector, Settings is gone (theme and zoom live in the title bar), device checks sit on Compliance, and the About page is centred.
+> - **Safer updates and exports**: the updater checks the address it downloads, Excel exports never fail on long fields, and CSV exports open correctly in Excel.
 >
 > See the full [Changelog](CHANGELOG.md) for complete release details.
 
@@ -47,12 +48,12 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 
 Choose the package for the computer **running the review**. Each package includes everything needed to run the app; no separate runtime, Python environment or web server is required. The firewall itself is never contacted.
 
-| Platform | Package from the v2.1.0 release | How to start |
+| Platform | Package from the v2.2.0 release | How to start |
 | --- | --- | --- |
-| Windows x64 | [Setup wizard](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.1.0/FirewallRuleReview_Setup.exe) | Run the installer, then open **Firewall Rule Review** from Start. No administrator rights are needed. |
-| Windows x64, portable | [Portable ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.1.0/FirewallRuleReview-win-x64.zip) | Extract the ZIP and run `FirewallRuleReview.exe`. |
-| macOS | [Apple Silicon](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.1.0/FirewallRuleReview-osx-arm64.tar.gz) · [Intel](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.1.0/FirewallRuleReview-osx-x64.tar.gz) | Extract the archive and move `FirewallRuleReview.app` into Applications. |
-| Linux | [x64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.1.0/FirewallRuleReview-linux-x64.tar.gz) · [ARM64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.1.0/FirewallRuleReview-linux-arm64.tar.gz) | Extract the archive and run `./FirewallRuleReview`, or install the menu entry as shown below. |
+| Windows x64 | [Setup wizard](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview_Setup.exe) | Run the installer, then open **Firewall Rule Review** from Start. No administrator rights are needed. |
+| Windows x64, portable | [Portable ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-win-x64.zip) | Extract the ZIP and run `FirewallRuleReview.exe`. |
+| macOS | [Apple Silicon](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-osx-arm64.tar.gz) · [Intel](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-osx-x64.tar.gz) | Extract the archive and move `FirewallRuleReview.app` into Applications. |
+| Linux | [x64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-linux-x64.tar.gz) · [ARM64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-linux-arm64.tar.gz) | Extract the archive and run `./FirewallRuleReview`, or install the menu entry as shown below. |
 
 [All release packages and checksums](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases)
 
@@ -104,7 +105,7 @@ The macOS packages are not notarized. On first launch, Control-click **FirewallR
 
 **Rules** opens on the **Master Sheet**, which holds every imported rule in evaluation order. Use **Rule category** to switch to a focused list such as Quad-Any, Admin Ports, Lateral & DB Ports, Cleartext Protocols, Shadowed Rules, Bi-Directional Duplicates, Zero Hit Rules or Disabled Rules, and **Search rule fields** to filter by any value. **Export view…** saves exactly the rules on screen as CSV.
 
-The inspector shows the selected rule's findings and every captured field. **Device checks** lists the control-plane settings found in a full configuration backup (management timeout, banner, password policy, management ACLs, NTP, SNMP, log forwarding and zone protection).
+The inspector shows the selected rule's findings and every captured field. On the **Compliance** page, **Device configuration checks** lists the control-plane settings found in a full configuration backup (management timeout, banner, password policy, management ACLs, NTP, SNMP, log forwarding and zone protection).
 
 > [!TIP]
 > Shadowing is reported in two forms. **Redundant** shadowing means an earlier rule with the same action already covers the traffic. **Conflict** shadowing means an earlier rule with the opposite action wins, which is rated High because the later rule never takes effect.
@@ -289,7 +290,7 @@ Open **Reports** to export the review. All formats are generated on your compute
 
 ## Appearance and scaling
 
-The title bar toggle switches between **Dark** (default) and **Light**. Zoom at any time with the title bar control or <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>Ctrl</kbd> + <kbd>-</kbd> and <kbd>Ctrl</kbd> + <kbd>0</kbd>; the default is automatic scaling for the display. The theme, zoom, site name and import vendor are remembered between launches.
+The title bar button cycles **Dark** (default), **Light** and **System**, which follows the Windows theme. Zoom at any time with the title bar control or <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>Ctrl</kbd> + <kbd>-</kbd> and <kbd>Ctrl</kbd> + <kbd>0</kbd>; the default is automatic scaling for the display. The theme, zoom, site name and import vendor are remembered between launches.
 
 ## Screenshots
 
@@ -308,7 +309,7 @@ All screenshots use the bundled synthetic eight-rule Palo Alto sample.
 
 ## Review changes before upgrading
 
-The app checks for a new release a few seconds after it starts. If one exists, an **Update vX.Y.Z** button appears in the title bar. Open **About & System** to read the release notes, or choose **Check for Updates** at any time. **Release Changelog & History** shows the installed release notes offline.
+The app checks for a new release a few seconds after it starts. If one exists, an **Update vX.Y.Z** button appears in the title bar. Open **About** to read the release notes, or choose **Check for updates** at any time. **Release history** shows the installed release notes offline.
 
 On Windows, **Review Update** opens a confirmation step; **Download & Install** downloads the installer from this repository's releases, checks its SHA-256 checksum and Windows executable header, closes the app and upgrades silently before relaunching it. Downloads from any other address are refused. On macOS and Linux, use **Open Release Downloads** to get the matching package.
 
@@ -322,7 +323,7 @@ On Windows, **Review Update** opens a confirmation step; **Download & Install** 
 
 ## Get help
 
-For a bug report, include the app version and platform from **About & System**, the vendor and input type, and a sanitized sample that reproduces the problem. **About & System → Open Application Logs Folder** opens the local logs. Remove internal addresses and names before posting. [Public issue tracker](https://github.com/LazyAutomatar/Firewall-Rule-Review/issues)
+For a bug report, include the app version and platform from **About**, the vendor and input type, and a sanitized sample that reproduces the problem. **About → Open logs folder** opens the local logs. Remove internal addresses and names before posting. [Public issue tracker](https://github.com/LazyAutomatar/Firewall-Rule-Review/issues)
 
 <a id="author"></a>
 

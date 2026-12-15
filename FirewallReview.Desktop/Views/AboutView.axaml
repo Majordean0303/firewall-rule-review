@@ -27,7 +27,7 @@
                 <StackPanel>
                     <!-- Header with App Icon, Name, and Version Badge -->
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-                        <Image Source="/Assets/app_64.png" Width="48" Height="48" Margin="0,0,14,0"/>
+                        <Image Source="/Assets/app_64.png" Width="48" Height="48" Margin="0,0,16,0"/>
                         <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="{Binding AppName}" FontSize="18" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
                             <TextBlock Text="{Binding AppVersion, StringFormat='{}Version {0}'}" FontSize="12" Foreground="{DynamicResource AccentFillColorDefaultBrush}" FontWeight="SemiBold"/>
@@ -35,7 +35,7 @@
                     </StackPanel>
 
                     <!-- Specification Grid -->
-                    <Grid Margin="0,0,0,14" ColumnDefinitions="152,*" RowDefinitions="Auto,Auto,Auto,Auto">
+                    <Grid Margin="0,0,0,16" ColumnDefinitions="152,*" RowDefinitions="Auto,Auto,Auto,Auto">
                         <TextBlock Grid.Row="0" Grid.Column="0" Text="Runtime" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8"/>
                         <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Framework}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
 
@@ -54,9 +54,9 @@
                     </SelectableTextBlock>
 
                     <!-- Action Buttons: Open Logs Folder & Check for updates -->
-                    <WrapPanel Margin="0,6,0,0">
+                    <WrapPanel Margin="0,8,0,0">
                         <Button Command="{Binding OpenLogsFolderCommand}"
-                                Height="36" Padding="14,0" Margin="0,0,10,6" Cursor="Hand">
+                                Height="36" Padding="16,0" Margin="0,0,8,8" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Folder" FontSize="16" Margin="0,0,8,0"/>
                                 <TextBlock Text="Open logs folder" FontWeight="SemiBold"/>
@@ -66,7 +66,7 @@
                         <Button Command="{Binding CheckForUpdatesCommand}"
                                 Classes="accent"
                                 IsEnabled="{Binding !IsCheckingUpdates}"
-                                Height="36" Padding="14,0" Margin="0,0,10,6" Cursor="Hand">
+                                Height="36" Padding="16,0" Margin="0,0,8,8" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Refresh" FontSize="16" Margin="0,0,8,0"/>
                                 <TextBlock Text="Check for updates" FontWeight="SemiBold"/>
@@ -74,7 +74,7 @@
                         </Button>
 
                         <Button Command="{Binding OpenTestBuildsCommand}"
-                                Height="36" Padding="14,0" Margin="0,0,10,6" Cursor="Hand">
+                                Height="36" Padding="16,0" Margin="0,0,8,8" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
                                 <ui:SymbolIcon Symbol="Globe" FontSize="16" Margin="0,0,8,0"/>
                                 <TextBlock Text="Releases" FontWeight="SemiBold"/>
@@ -85,20 +85,20 @@
                     <!-- Update Status & In-Place Upgrade Panel -->
                     <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                             BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="14,12" Margin="0,10,0,0"
+                            BorderThickness="1" CornerRadius="8" Padding="16,12" Margin="0,8,0,0"
                             IsVisible="{Binding HasUpdateMessage}">
                         <StackPanel>
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Help" FontSize="16" Foreground="{DynamicResource AccentFillColorDefaultBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <ui:SymbolIcon Symbol="Help" FontSize="16" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="{Binding UpdateStatusText}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                             </StackPanel>
 
                             <!-- Upgrade Action (Visible only when update is available) -->
-                            <StackPanel Margin="0,10,0,0" IsVisible="{Binding IsUpdateAvailable}">
+                            <StackPanel Margin="0,8,0,0" IsVisible="{Binding IsUpdateAvailable}">
                                 <TextBlock Text="{Binding LatestVersion, StringFormat='{}Available release: v{0}'}" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                 <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                                         BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
-                                        BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,10"
+                                        BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,8"
                                         MaxHeight="200" IsVisible="{Binding HasReleaseNotes}">
                                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                         <SelectableTextBlock Text="{Binding ReleaseNotesPreview}" FontSize="12" LineHeight="18"
@@ -106,7 +106,7 @@
                                     </ScrollViewer>
                                 </Border>
 
-                                <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,0,0,10"
+                                <ProgressBar Value="{Binding DownloadProgress}" Minimum="0" Maximum="100" Height="6" Margin="0,0,0,8"
                                              Foreground="{DynamicResource AccentFillColorDefaultBrush}"
                                              IsVisible="{Binding IsDownloadingUpdate}"/>
 
@@ -114,7 +114,7 @@
                                         IsVisible="{Binding CanReviewUpdate}"
                                         Height="36" Padding="16,0" HorizontalAlignment="Left" Cursor="Hand">
                                     <StackPanel Orientation="Horizontal">
-                                        <ui:SymbolIcon Symbol="Document" FontSize="15" Margin="0,0,8,0"/>
+                                        <ui:SymbolIcon Symbol="Document" FontSize="16" Margin="0,0,8,0"/>
                                         <TextBlock Text="Review update" FontWeight="SemiBold"/>
                                     </StackPanel>
                                 </Button>
@@ -127,15 +127,15 @@
                                         <WrapPanel>
                                             <Button Classes="accent" Command="{Binding DownloadAndInstallUpdateCommand}"
                                                     IsEnabled="{Binding !IsDownloadingUpdate}"
-                                                    Height="32" Padding="14,0" Margin="0,0,10,6" Cursor="Hand">
+                                                    Height="32" Padding="12,0" Margin="0,0,8,8" Cursor="Hand">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <ui:SymbolIcon Symbol="Download" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                    <ui:SymbolIcon Symbol="Download" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                                     <TextBlock Text="Download and install" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Button>
-                                            <Button Command="{Binding CancelUpdateReviewCommand}" Height="32" Padding="14,0" Margin="0,0,0,6" Cursor="Hand">
+                                            <Button Command="{Binding CancelUpdateReviewCommand}" Height="32" Padding="12,0" Margin="0,0,0,8" Cursor="Hand">
                                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <ui:SymbolIcon Symbol="Dismiss" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                    <ui:SymbolIcon Symbol="Dismiss" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                                     <TextBlock Text="Cancel" FontSize="12" VerticalAlignment="Center"/>
                                                 </StackPanel>
                                             </Button>
@@ -143,9 +143,9 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Button Command="{Binding OpenReleasePageCommand}" HorizontalAlignment="Left" Height="32" Padding="14,0" Margin="0,10,0,0" Cursor="Hand">
+                                <Button Command="{Binding OpenReleasePageCommand}" HorizontalAlignment="Left" Height="32" Padding="12,0" Margin="0,8,0,0" Cursor="Hand">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <ui:SymbolIcon Symbol="Globe" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <ui:SymbolIcon Symbol="Globe" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="Open release page" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
@@ -162,7 +162,7 @@
                     CornerRadius="8"
                     Margin="0,0,0,16" Padding="20">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,14">
+                    <DockPanel Margin="0,0,0,16">
                         <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
                             <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="Developer" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
@@ -187,27 +187,25 @@
 
                     <WrapPanel>
                         <Button Command="{Binding OpenLinkedInCommand}"
-                                Classes="socialLinkedIn"
-                                Height="36" Padding="16,0" Margin="0,0,10,6" Cursor="Hand">
+                                Height="36" Padding="16,0" Margin="0,0,8,8" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Open" FontSize="15" Margin="0,0,8,0"/>
+                                <ui:SymbolIcon Symbol="Open" FontSize="16" Margin="0,0,8,0"/>
                                 <TextBlock Text="LinkedIn" FontWeight="SemiBold"/>
                             </StackPanel>
                         </Button>
 
                         <Button Command="{Binding OpenDeveloperGitHubCommand}"
-                                Classes="socialGitHub"
-                                Height="36" Padding="16,0" Margin="0,0,10,6" Cursor="Hand">
+                                Height="36" Padding="16,0" Margin="0,0,8,8" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Code" FontSize="15" Margin="0,0,8,0"/>
+                                <ui:SymbolIcon Symbol="Code" FontSize="16" Margin="0,0,8,0"/>
                                 <TextBlock Text="GitHub" FontWeight="SemiBold"/>
                             </StackPanel>
                         </Button>
 
                         <Button Command="{Binding OpenIssuesCommand}"
-                                Height="36" Padding="16,0" Margin="0,0,10,6" Cursor="Hand">
+                                Height="36" Padding="16,0" Margin="0,0,8,8" Cursor="Hand">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Help" FontSize="15" Margin="0,0,8,0"/>
+                                <ui:SymbolIcon Symbol="Help" FontSize="16" Margin="0,0,8,0"/>
                                 <TextBlock Text="Report an issue" FontWeight="SemiBold"/>
                             </StackPanel>
                         </Button>
@@ -216,10 +214,10 @@
                         <Button Command="{Binding OpenBuyMeACoffeeCommand}"
                                 Background="#FFDD00"
                                 Foreground="#000000"
-                                Height="36" Padding="16,0" Margin="0,0,10,6" Cursor="Hand"
+                                Height="36" Padding="16,0" Margin="0,0,8,8" Cursor="Hand"
                                 ToolTip.Tip="Support Firewall Rule Review development">
                             <StackPanel Orientation="Horizontal">
-                                <ui:SymbolIcon Symbol="Star" FontSize="15" Margin="0,0,8,0" Foreground="#000000"/>
+                                <ui:SymbolIcon Symbol="Star" FontSize="16" Margin="0,0,8,0" Foreground="#000000"/>
                                 <TextBlock Text="Buy Me a Coffee" FontWeight="SemiBold" Foreground="#000000"/>
                             </StackPanel>
                         </Button>
@@ -245,7 +243,7 @@
                                 Command="{Binding ToggleChangelogCommand}"
                                 Height="32" Padding="12,0" Cursor="Hand">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <ui:SymbolIcon Symbol="{Binding ChangelogToggleSymbol}" FontSize="13" Margin="0,0,6,0"/>
+                                <ui:SymbolIcon Symbol="{Binding ChangelogToggleSymbol}" FontSize="14" Margin="0,0,8,0"/>
                                 <TextBlock Text="{Binding ChangelogToggleText}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
@@ -254,20 +252,20 @@
                     <!-- Expandable Changelog Items Viewer -->
                     <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                             BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="16,14" Margin="0,14,0,0"
+                            BorderThickness="1" CornerRadius="8" Padding="16" Margin="0,16,0,0"
                             IsVisible="{Binding IsChangelogVisible}"
                             MaxHeight="420">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
-                            <ItemsControl ItemsSource="{Binding ChangelogHistory}" Margin="0,0,14,0">
+                            <ItemsControl ItemsSource="{Binding ChangelogHistory}" Margin="0,0,16,0">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:ChangelogEntryItem">
-                                        <Border Margin="0,0,0,14" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,12">
+                                        <Border Margin="0,0,0,16" BorderBrush="{DynamicResource SurfaceStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,12">
                                             <StackPanel>
-                                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="0,0,0,6">
+                                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" Margin="0,0,0,8">
                                                     <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
                                                             BorderBrush="{DynamicResource AccentFillColorDefaultBrush}"
                                                             BorderThickness="1"
-                                                            CornerRadius="4" Padding="6,2" Margin="0,0,8,0" VerticalAlignment="Center">
+                                                            CornerRadius="4" Padding="8,2" Margin="0,0,8,0" VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding VersionTag}" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
                                                     </Border>
                                                     <TextBlock Grid.Column="1" Text="{Binding ReleaseDate}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center"/>

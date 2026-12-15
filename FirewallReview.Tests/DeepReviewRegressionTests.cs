@@ -330,4 +330,140 @@ public class DeepReviewRegressionTests
         }
         finally { File.Delete(path); }
     }
+    // ---- Second pass (L19–L26, B1, B2) ----
+
+    [Fact]
+    public async Task Thin_evidence_cannot_earn_an_A_or_B()
+    {
+        // Core columns only: nothing flagged, but most evidence is missing.
+        var input = await ReadCsv("Name,Source Zone,Source Address,Destination Address,Service,Action\nweb,trust,192.0.2.1,198.51.100.1,tcp-443,allow");
+        var report = ReviewEngine.Analyze(input, "thin");
+        Assert.True(report.Scorecard.EvidenceCompletenessScore < ReviewEngine.EvidenceForTopGrades);
+        Assert.True(report.Scorecard.OverallScore <= 79);
+        Assert.DoesNotContain(report.Scorecard.Grade, new[] { "A", "B" });
+        Assert.Contains("limited evidence", report.Scorecard.Summary);
+    }
+
+    [Fact]
+    public async Task A_rule_with_an_unknown_action_is_reviewed_as_a_possible_permit()
+    {
+        var input = await ReadCsv(PaloCoreHeader + "\nmystery,trust,any,untrust,any,any,any,any,,,fwd,Configured,5");
+        var report = ReviewEngine.Analyze(input, "action");
+        Assert.Equal("unknown", input.Rules[0].Get("Action"));
+        Assert.Contains(1, Alert(report, "ALT-NET-001").AffectedPositions);
+        Assert.Equal("High", report.Risk[1]);
+    }
+
+    [Fact]
+    public async Task A_shadow_finding_warns_when_the_covering_rule_negation_was_not_exported()
+    {
+        var input = await ReadCsv(PaloCoreHeader + "\n" +
+            "deny-net,trust,10.0.0.0/8,untrust,any,any,any,any,deny,Configured,fwd,Configured,5\n" +
+            "allow-host,trust,10.1.1.0/24,untrust,any,any,any,any,allow,Configured,fwd,Configured,5");
+        var report = ReviewEngine.Analyze(input, "negation");
+        Assert.True(report.ShadowedBy.ContainsKey(2));
+        Assert.Contains(report.RuleFindings[2], f => f.Contains("Negation not exported"));
+    }
+
+    [Fact]
+    public void An_unclosed_FortiOS_quote_keeps_the_policies_after_it()
+    {
+        var input = FortiConfigParser.Parse("""
+            config firewall policy
+                edit 1
+                    set name "broken
+                    set srcintf "lan"
+                    set dstintf "wan"
+                    set srcaddr "all"
+                    set dstaddr "all"
+                    set action accept
+                    set service "ALL"
+                next
+                edit 2
+                    set name "web"
+                    set srcintf "lan"
+                    set dstintf "wan"
+                    set srcaddr "all"
+                    set dstaddr "all"
+                    set action accept
+                    set service "HTTPS"
+                next
+            end
+            """);
+        Assert.Equal(2, input.Rules.Count);
+        Assert.Equal("web", input.Rules[1].Name);
+        Assert.Contains(input.ImportWarnings, w => w.Contains("never closed") && w.Contains("3"));
+    }
+
+    [Fact]
+    public async Task A_title_row_above_the_headers_is_skipped()
+    {
+        var input = await ReadCsv("Firewall policy export for DC edge\n" + PaloCoreHeader + "\nweb,trust,192.0.2.1,untrust,198.51.100.1,ssl,tcp-443,any,allow,Configured,fwd,Configured,5");
+        Assert.Equal("web", Assert.Single(input.Rules).Name);
+        Assert.Contains(input.ImportWarnings, w => w.Contains("Skipped 1 row(s) above the column headers"));
+    }
+
+    [Fact]
+    public async Task A_binary_file_is_named_as_such_not_as_a_quote_problem()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        await File.WriteAllBytesAsync(path, Enumerable.Range(0, 4000).Select(i => (byte)(i * 37 % 256)).ToArray());
+        try
+        {
+            var ex = await Assert.ThrowsAsync<InvalidDataException>(() => PolicyReader.ReadAsync(path));
+            Assert.Contains("binary", ex.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task An_address_object_named_like_a_number_is_not_read_as_an_IP()
+    {
+        // "10" would parse as 0.0.0.10 and be "covered" by 0.0.0.0/8.
+        var input = await ReadCsv(FortiHeader + "\n" +
+            "wide,1,enable,lan,0.0.0.0/8,wan,all,HTTPS,accept,av,all,5\n" +
+            "named,2,enable,lan,10,wan,all,HTTPS,accept,av,all,5");
+        Assert.False(ReviewEngine.Analyze(input, "names").ShadowedBy.ContainsKey(2));
+    }
+
+    [Fact]
+    public void Hit_count_lines_without_a_vsys_column_are_read()
+    {
+        var rows = PanosParser.ParseHitCountLines("web-access 10 - - -\nother vsys1 3 - - -").ToList();
+        Assert.Contains(rows, r => r.Name == "web-access" && r.Count == "10" && r.Scope == "-");
+        Assert.Contains(rows, r => r.Name == "other" && r.Scope == "vsys1");
+    }
+
+    [Fact]
+    public async Task The_markdown_report_leaves_a_blank_line_before_each_heading()
+    {
+        var input = await ReadCsv(PaloCoreHeader + "\nweb,trust,192.0.2.1,untrust,198.51.100.1,ssl,tcp-443,any,allow,Configured,fwd,Configured,5");
+        var md = ReportDocumentExporter.Markdown(ReviewEngine.Analyze(input, "md")).Replace("\r\n", "\n");
+        Assert.DoesNotMatch(@"\n- [^\n]*\n## ", md);
+    }
+
+    // B2: the address index must find exactly what a scan of every earlier rule finds.
+    [Fact]
+    public void The_indexed_shadow_scan_matches_a_full_scan_on_random_rulebases()
+    {
+        string[] addresses = ["all", "grp-a", "grp-b", "10.0.0.0/8", "10.1.0.0/16", "10.1.2.0/24", "10.1.2.3", "10.1.2.3/32", "10.1.2.9/24",
+            "10.9.9.9", "192.0.2.0/25", "192.0.2.128/25", "2001:db8::/32", "2001:db8::1", "10.1.2.3, 10.9.9.9", "10.1.0.0/16, grp-a", "unknown"];
+        string[] services = ["ALL", "HTTPS", "SSH", "DNS", "HTTPS, SSH"];
+        string[] zones = ["lan", "wan", "dmz", "any"];
+        string[] actions = ["accept", "deny"];
+        var random = new Random(20261215);
+        for (int round = 0; round < 400; round++)
+        {
+            var rules = new List<PolicyRule>();
+            for (int i = 1; i <= 30; i++)
+                rules.Add(new(i, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Name"] = $"r{i}", ["Status"] = "enable", ["Action"] = actions[random.Next(actions.Length)],
+                    ["From"] = zones[random.Next(zones.Length)], ["To"] = zones[random.Next(zones.Length)],
+                    ["Source"] = addresses[random.Next(addresses.Length)], ["Destination"] = addresses[random.Next(addresses.Length)],
+                    ["Service"] = services[random.Next(services.Length)]
+                }));
+            Assert.Equal(ReviewEngine.CoveringPositions(rules, false, indexed: false), ReviewEngine.CoveringPositions(rules, false, indexed: true));
+        }
+    }
 }

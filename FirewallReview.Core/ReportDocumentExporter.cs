@@ -71,6 +71,7 @@ public static class ReportDocumentExporter
             sb.AppendLine("## Audit Scope & Coverage Notes");
             foreach (var note in report.CoverageNotes)
                 sb.AppendLine($"- {note}");
+            sb.AppendLine();
         }
 
         sb.AppendLine("## Posture scorecard");

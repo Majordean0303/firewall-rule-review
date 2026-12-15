@@ -79,7 +79,7 @@ public sealed class UpdateService : IUpdateService
             return plusIdx >= 0 ? info[..plusIdx] : info;
         }
         var ver = asm.GetName().Version;
-        return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "2.1.0";
+        return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "2.2.0";
     }
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(string? customManifestUrlOrPath = null, CancellationToken cancellationToken = default)
@@ -103,8 +103,9 @@ public sealed class UpdateService : IUpdateService
                     return UpdateCheckResult.Failed(CurrentVersion, "Update manifest URL must use HTTPS.");
 
                 using var resp = await Http.GetAsync(uri, cancellationToken);
+                // No manifest means the check could not be made; saying "up to date" would hide a broken release.
                 if (resp.StatusCode == HttpStatusCode.NotFound)
-                    return UpdateCheckResult.UpToDate(CurrentVersion, CurrentVersion, ReleasesBaseUrl, isOfficial);
+                    return UpdateCheckResult.Failed(CurrentVersion, "No update information was found for the latest release. Check the releases page for a newer version.");
 
                 resp.EnsureSuccessStatusCode();
                 json = await resp.Content.ReadAsStringAsync(cancellationToken);

@@ -7,9 +7,9 @@
     <Product>Firewall Rule Review</Product>
     <Description>Enterprise Firewall Policy &amp; Security Compliance Workbench</Description>
     <AssemblyName>FirewallRuleReview</AssemblyName>
-    <Version>2.1.0</Version>
-    <AssemblyVersion>2.1.0.0</AssemblyVersion>
-    <FileVersion>2.1.0.0</FileVersion>
+    <Version>2.2.0</Version>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
+    <FileVersion>2.2.0.0</FileVersion>
     <IncludeSourceRevisionId>false</IncludeSourceRevisionId>
     <OutputType>WinExe</OutputType>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>

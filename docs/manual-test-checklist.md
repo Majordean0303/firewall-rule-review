@@ -71,7 +71,7 @@ Tick each box; note anything that looks wrong next to it.
 
 These need real exports from your firewalls; the fixtures are synthetic.
 
-- [ ] **PAN-OS device checks:** on a real brace-format capture, Device checks shows the login banner and idle timeout you have configured (stored under `deviceconfig system` and `deviceconfig setting management`). A firewall with no idle timeout set shows "Not set (PAN-OS default 60 mins)".
+- [ ] **PAN-OS device checks:** on a real brace-format capture, Compliance › Device configuration checks shows the login banner and idle timeout you have configured (stored under `deviceconfig system` and `deviceconfig setting management`). A firewall with no idle timeout set shows "Not set (PAN-OS default 60 mins)".
 - [ ] **Palo Alto applications:** a rule allowing `ms-rdp`, `ssh`, `web-browsing`, `mssql-db` or `ms-ds-smb` on `application-default` appears under Administrative, Cleartext or Database services.
 - [ ] **Multi-vsys or Panorama:** every rule appears, the captured fields show a **Rulebase** value (vsys or device group, plus pre/post), rules with the same name in two vsys are both listed, and no shadow finding points to a rule in another rulebase.
 - [ ] **Logging wording:** a Palo Alto rule without a log forwarding profile says "No Log Forwarding Profile"; a FortiGate rule with `logtraffic utm` says "Security-Event Logging Only". Check that these match how you would describe the rule.

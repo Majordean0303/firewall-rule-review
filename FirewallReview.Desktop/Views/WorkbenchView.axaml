@@ -199,87 +199,58 @@
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="96"/>
+                                <DataGridTextColumn Header="Hits" Binding="{Binding Hits}" Width="88"/>
                                 <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="140"/>
                                 <DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="140"/>
                                 <DataGridTextColumn Header="Service" Binding="{Binding Service}" Width="112"/>
-                                <DataGridTextColumn Header="Hits" Binding="{Binding Hits}" Width="88"/>
                             </DataGrid.Columns>
                         </DataGrid>
                         <TextBlock Grid.Row="2" Text="{Binding RuleEmptyMessage}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Classes="secondary"/>
                         <TextBlock Grid.Row="3" Classes="secondary" Margin="0,8,0,0" Text="{Binding RuleCountText}"/>
                     </Grid>
                     <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent"/>
-                    <TabControl Grid.Column="2">
-                        <TabItem Header="Selected rule">
-                            <Border Classes="inspectionCard" Margin="0,8,0,0">
-                                <Grid RowDefinitions="Auto,*,Auto">
-                                    <TextBlock Text="{Binding SelectedRule.Name, TargetNullValue='Select a rule'}" Classes="sectionTitle" TextWrapping="Wrap"/>
-                                    <ScrollViewer Grid.Row="1" Margin="0,12" HorizontalScrollBarVisibility="Disabled">
-                                        <StackPanel Spacing="8" IsVisible="{Binding HasSelectedRule}">
-                                            <TextBlock Classes="sectionTitle" Text="Findings"/>
-                                            <ItemsControl ItemsSource="{Binding SelectedRule.FindingItems}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="vm:FindingItem">
-                                                        <StackPanel Spacing="4" Margin="0,0,0,12">
-                                                            <Border Background="{Binding BadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left">
-                                                                <TextBlock Classes="badge" Text="{Binding Severity}" Foreground="{Binding BadgeForeground}"/>
-                                                            </Border>
-                                                            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                                            <SelectableTextBlock Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                            <Button Content="{Binding SelectedRule.CoveringRuleText}" Command="{Binding GoToCoveringRuleCommand}"
-                                                    IsVisible="{Binding SelectedRule.HasCoveringRule, FallbackValue=False}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-                                            <TextBlock Classes="sectionTitle" Text="Captured fields"/>
-                                            <ItemsControl ItemsSource="{Binding SelectedRule.Rule.Fields}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid ColumnDefinitions="2*,3*" Margin="0,4">
-                                                            <TextBlock Classes="secondary" Text="{Binding Key}" TextWrapping="Wrap"/>
-                                                            <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </StackPanel>
-                                    </ScrollViewer>
-                                    <Button Grid.Row="2" Content="Copy evidence" Click="CopyRuleEvidence" IsEnabled="{Binding HasSelectedRule}" HorizontalAlignment="Left"/>
-                                </Grid>
-                            </Border>
-                        </TabItem>
-                        <TabItem Header="Device checks">
-                            <Grid RowDefinitions="Auto,*" Margin="0,8,0,0">
-                                <Border Grid.Row="0" Classes="card" Padding="12,10" Margin="0,0,0,8">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="Device control-plane telemetry (NIST SP 800-41)" FontWeight="Medium" FontSize="12"/>
-                                        <TextBlock Text="{Binding ConfigurationEvidence}" TextWrapping="Wrap" FontFamily="{DynamicResource MonospaceFontFamily}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                    </StackPanel>
-                                </Border>
-                                <DataGrid Grid.Row="1" ItemsSource="{Binding Benchmarks}" AutoGenerateColumns="False" IsReadOnly="True">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Control" Binding="{Binding Desc}" Width="2*"/>
-                                        <DataGridTemplateColumn Header="Status" Width="96">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <Border Background="{Binding StatusBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
+                    <Border Grid.Column="2" Classes="inspectionCard">
+                        <Grid RowDefinitions="Auto,*,Auto">
+                            <TextBlock Text="{Binding SelectedRule.Name, TargetNullValue='Select a rule'}" Classes="sectionTitle" TextWrapping="Wrap"/>
+                            <ScrollViewer Grid.Row="1" Margin="0,12" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Spacing="8" IsVisible="{Binding HasSelectedRule}">
+                                    <TextBlock Classes="sectionTitle" Text="Findings"/>
+                                    <ItemsControl ItemsSource="{Binding SelectedRule.FindingItems}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:FindingItem">
+                                                <StackPanel Spacing="4" Margin="0,0,0,12">
+                                                    <Border Background="{Binding BadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left">
+                                                        <TextBlock Classes="badge" Text="{Binding Severity}" Foreground="{Binding BadgeForeground}"/>
                                                     </Border>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTextColumn Header="Captured value" Binding="{Binding Value}" Width="1.5*"/>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </Grid>
-                        </TabItem>
-                    </TabControl>
+                                                    <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                    <SelectableTextBlock Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button Content="{Binding SelectedRule.CoveringRuleText}" Command="{Binding GoToCoveringRuleCommand}"
+                                            IsVisible="{Binding SelectedRule.HasCoveringRule, FallbackValue=False}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                                    <TextBlock Classes="sectionTitle" Text="Captured fields"/>
+                                    <ItemsControl ItemsSource="{Binding SelectedRule.Rule.Fields}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid ColumnDefinitions="2*,3*" Margin="0,4">
+                                                    <TextBlock Classes="secondary" Text="{Binding Key}" TextWrapping="Wrap"/>
+                                                    <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
+                            <Button Grid.Row="2" Content="Copy evidence" Click="CopyRuleEvidence" IsEnabled="{Binding HasSelectedRule}" HorizontalAlignment="Left"/>
+                        </Grid>
+                    </Border>
                 </Grid>
             </TabItem>
 
             <TabItem Header="Compliance">
-                <Grid RowDefinitions="Auto,Auto,Auto,*">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
                     <Border Grid.Row="0" Classes="card" Padding="12,8" Margin="0,0,0,8">
                         <StackPanel Spacing="2">
                             <TextBlock Text="{Binding AuditSummary}" FontWeight="Medium" FontSize="13"/>
@@ -304,7 +275,34 @@
                         </DataGrid>
                     </Expander>
 
-                    <Grid Grid.Row="3" ColumnDefinitions="3*,8,2*">
+                    <!-- Device configuration checks (CIS / NIST SP 800-41) are device-wide, so they sit with compliance, not in the rule inspector -->
+                    <Expander Grid.Row="3" Header="Device configuration checks" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+                        <Grid RowDefinitions="Auto,Auto" Margin="0,4,0,4">
+                            <Border Grid.Row="0" Classes="card" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Device control-plane telemetry (NIST SP 800-41)" FontWeight="Medium" FontSize="12"/>
+                                    <TextBlock Text="{Binding ConfigurationEvidence}" TextWrapping="Wrap" FontFamily="{DynamicResource MonospaceFontFamily}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                </StackPanel>
+                            </Border>
+                            <DataGrid Grid.Row="1" MaxHeight="220" ItemsSource="{Binding Benchmarks}" AutoGenerateColumns="False" IsReadOnly="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Control" Binding="{Binding Desc}" Width="2*"/>
+                                    <DataGridTemplateColumn Header="Status" Width="96">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{Binding StatusBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Captured value" Binding="{Binding Value}" Width="1.5*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Expander>
+
+                    <Grid Grid.Row="4" ColumnDefinitions="3*,8,2*">
                         <DataGrid Grid.Column="0" ItemsSource="{Binding ComplianceRows}" SelectedItem="{Binding SelectedAudit}" IsReadOnly="True" AutoGenerateColumns="False">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Technical check" Binding="{Binding Title}" Width="240"/>
@@ -437,10 +435,14 @@
                                     <StackPanel Spacing="6" Margin="0,0,8,0">
                                         <TextBlock Text="{Binding SelectedAlert.Category}" Classes="secondary"/>
                                         <TextBlock Text="{Binding SelectedAlert.Title, TargetNullValue='Select an alert'}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <TextBlock Text="{Binding SelectedAlert.Id}" Classes="secondary"/>
-                                            <TextBlock Text="{Binding SelectedAlert.Severity}" Classes="secondary"/>
-                                            <TextBlock Text="{Binding SelectedAlert.Status}" Classes="secondary"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !!SelectedAlert}">
+                                            <Border Background="{Binding SelectedAlert.StatusBadgeBackground}" CornerRadius="4" Padding="8,2">
+                                                <TextBlock Classes="badge" Text="{Binding SelectedAlert.Status}" Foreground="{Binding SelectedAlert.StatusBadgeForeground}"/>
+                                            </Border>
+                                            <Border Background="{Binding SelectedAlert.SeverityBadgeBackground}" CornerRadius="4" Padding="8,2">
+                                                <TextBlock Classes="badge" Text="{Binding SelectedAlert.Severity}" Foreground="{Binding SelectedAlert.SeverityBadgeForeground}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding SelectedAlert.Id}" Classes="secondary" VerticalAlignment="Center"/>
                                         </StackPanel>
                                         <StackPanel Spacing="4" IsVisible="{Binding !!SelectedAlert}">
                                             <TextBlock Text="Observation" Margin="0,8,0,0" FontWeight="SemiBold"/>

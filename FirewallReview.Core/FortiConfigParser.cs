@@ -34,6 +34,7 @@ public static class FortiConfigParser
         var warnings = new List<string>();
         var dropped = new List<string>();
         int strayClosers = 0;
+        var unclosedQuotes = new List<int>();
         // A policy that loses its "next" (cut-off capture, hand edits) may be missing settings such as
         // "set status disable", so it is left out instead of being reviewed with guessed values.
         void DropIfPolicy(Node node, Node parent)
@@ -79,8 +80,17 @@ public static class FortiConfigParser
             {
                 // Banners, certificates and comments can hold a quoted value across several lines.
                 var text = line;
+                var start = i;
                 while (HasOpenQuote(text) && i + 1 < lines.Length)
                     text += "\n" + lines[++i].TrimEnd('\r');
+                // A quote still open at the end of the file was never closed: it would swallow every policy after it.
+                // Keep only its own line and go on parsing from the next one.
+                if (HasOpenQuote(text))
+                {
+                    unclosedQuotes.Add(start + 1);
+                    i = start;
+                    text = line + "\"";
+                }
                 var parts = text[4..].Split(' ', 2);
                 if (parts.Length == 2)
                     stack.Peek().Values[parts[0]] = Value(parts[1]);
@@ -98,6 +108,8 @@ public static class FortiConfigParser
                 DropIfPolicy(closing, stack.Peek());
             }
         }
+        if (unclosedQuotes.Count > 0)
+            warnings.Add($"Line(s) {string.Join(", ", unclosedQuotes.Take(8))} open a quoted value that is never closed; only that line was read for it. Check those settings in the original capture.");
         if (strayClosers > 0)
             warnings.Add($"{strayClosers} 'next' or 'end' line(s) did not match an open section. Check that the capture was not edited by hand or mixed with other output.");
         if (dropped.Count > 0)

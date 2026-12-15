@@ -157,6 +157,12 @@ public static class PolicyReader
         if (stream.Read(mark, 0, 2) == 2 && ((mark[0] == 0xFF && mark[1] == 0xFE) || (mark[0] == 0xFE && mark[1] == 0xFF)))
             return mark[0] == 0xFF ? Encoding.Unicode : Encoding.BigEndianUnicode;
         stream.Position = 0;
+        // Text exports never hold NUL bytes; a binary file would otherwise be blamed on an unclosed quote.
+        var head = new byte[8192];
+        int headLength = stream.Read(head, 0, head.Length);
+        if (Array.IndexOf(head, (byte)0, 0, headLength) >= 0)
+            throw new InvalidDataException("This file is not a text policy export (it contains binary data). Open the CSV, XLSX or configuration text exported from the firewall.");
+        stream.Position = 0;
         var bytes = new byte[81920];
         var chars = new char[strict.GetCharCount(bytes, 0, bytes.Length, flush: false) + 8];
         int read;
@@ -250,6 +256,13 @@ public static class PolicyReader
         if (data.Count == 0)
             throw new InvalidDataException("The export has no header row or policy rows.");
 
+        // Hand-saved workbooks often carry a title row above the headers; both vendors' headers name an Action column.
+        var headerIndex = data.Take(10).ToList().FindIndex(r => r.Fields.Any(f => f.Trim().Equals("Action", StringComparison.OrdinalIgnoreCase)));
+        if (headerIndex > 0)
+        {
+            warnings.Add($"Skipped {headerIndex} row(s) above the column headers.");
+            data = data.Skip(headerIndex).ToList();
+        }
         var headers = NormalizeHeaders(data[0].Fields, data.Skip(1).Select(r => r.Fields), warnings);
         var palo = headers.Any(h => PaloMarkers.Contains(h, StringComparer.OrdinalIgnoreCase));
         var forti = headers.Any(h => FortiMarkers.Contains(h, StringComparer.OrdinalIgnoreCase));

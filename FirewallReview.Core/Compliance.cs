@@ -73,7 +73,7 @@ public static class Compliance
     {
         bool pa = report.Vendor == FirewallVendor.PaloAlto;
         var active = report.Tables["Active Rules"];
-        var permit = active.Where(r => Is(r.Get("Action"), "allow", "accept")).ToList();
+        var permit = active.Where(r => Is(r.Get("Action"), "allow", "accept", "unknown")).ToList();
         var checks = new List<AuditCheck>();
         void Check(string id, string area, IEnumerable<PolicyRule> scope, Func<PolicyRule, bool> bad, string[] fields, string recommendation, string evidence, Func<PolicyRule, bool>? incomplete = null)
         {

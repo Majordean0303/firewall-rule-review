@@ -50,7 +50,8 @@ function Get-InnoCompiler {
 function Get-ReleaseNotes([string]$ForVersion) {
     $changelog = Join-Path $ScriptDir "CHANGELOG.md"
     if (-not (Test-Path $changelog)) { return "$AppTitle $ForVersion" }
-    $lines = Get-Content $changelog
+    # Windows PowerShell reads files as ANSI by default, which garbles … and other non-ASCII characters in the notes.
+    $lines = Get-Content $changelog -Encoding UTF8
     $start = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match "^## \[$([regex]::Escape($ForVersion))\]") { $start = $i + 1; break }

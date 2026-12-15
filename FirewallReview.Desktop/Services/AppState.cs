@@ -87,6 +87,16 @@ public sealed class AppState : IThemeService
         UiScaleChanged?.Invoke(CurrentUiScale);
     }
 
+    /// <summary>Restores a scale reached with the zoom buttons (not one of the presets).</summary>
+    public void SetCustomUiScale(double scale)
+    {
+        if (!double.IsFinite(scale))
+            return;
+        CurrentUiScaleIndex = -1;
+        CurrentUiScale = Math.Clamp(Math.Round(scale, 2), 0.70, 1.30);
+        UiScaleChanged?.Invoke(CurrentUiScale);
+    }
+
     private void ApplyAutoScaling()
     {
         CurrentUiScale = DetectedRenderScaling >= 1.75 ? 0.75

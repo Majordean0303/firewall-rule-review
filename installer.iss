@@ -9,6 +9,10 @@
 #define MyAppPublisher "Yash Nalawde"
 #define MyAppURL "https://github.com/LazyAutomatar/Firewall-Rule-Review"
 #define MyAppExeName "FirewallRuleReview.exe"
+; Windows file versions must be numeric: a beta passes /DMyAppFileVersion=2.2.0.1 for 2.2.0-beta.1.
+#ifndef MyAppFileVersion
+#define MyAppFileVersion MyAppVersion + ".0"
+#endif
 #ifndef MyAppSourceDir
 #define MyAppSourceDir "dist\win-x64"
 #endif
@@ -38,11 +42,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 OutputDir={#MyAppOutputDir}
-#ifdef BetaBuild
-OutputBaseFilename=FirewallRuleReview_LocalBeta_Setup
-#else
 OutputBaseFilename=FirewallRuleReview_Setup_v{#MyAppVersion}
-#endif
 SetupIconFile=FirewallReview.Desktop\Assets\app.ico
 LicenseFile=EULA.txt
 Compression=lzma2/ultra64
@@ -51,7 +51,7 @@ WizardStyle=modern
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
-VersionInfoVersion={#MyAppVersion}.0
+VersionInfoVersion={#MyAppFileVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup Wizard
 VersionInfoProductName={#MyAppName}

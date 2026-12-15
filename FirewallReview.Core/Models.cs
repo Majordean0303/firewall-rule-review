@@ -54,6 +54,9 @@ public sealed record SecurityAlert(
     string VerificationCli,
     string RequiredDataPoints)
 {
+    /// <summary>Rule positions this alert counts, for jumping from the alert to its rules.</summary>
+    public IReadOnlyList<int> AffectedPositions { get; init; } = [];
+
     public string SeverityBadgeBackground => Severity switch
     {
         "Critical" => "#35DC2626",
@@ -99,7 +102,15 @@ public sealed record PolicyInput(
     List<PolicyRule> Rules,
     List<string> CoverageNotes,
     Dictionary<string, object?>? Nist = null,
-    Dictionary<string, CisCheck>? Cis = null);
+    Dictionary<string, CisCheck>? Cis = null)
+{
+    /// <summary>
+    /// Problems found while reading the file that did not stop the import: skipped rows,
+    /// renamed headers, columns the export did not contain, or an incomplete capture.
+    /// They are also carried into the review's coverage notes so every report records them.
+    /// </summary>
+    public List<string> ImportWarnings { get; init; } = [];
+}
 
 public sealed record ReviewResult(
     string Site,
@@ -120,4 +131,6 @@ public sealed record ReviewResult(
     public AuditScorecard Scorecard { get; init; } = new(0, "N/A", "Not Assessed", "#808080", 0, 0, 0, 0, 0, 0, "");
     public List<SecurityAlert> Alerts { get; init; } = [];
     public Dictionary<int, List<string>> RuleFindings { get; init; } = [];
+    /// <summary>Shadowed rule position → position of the earlier rule that covers it.</summary>
+    public Dictionary<int, int> ShadowedBy { get; init; } = [];
 }

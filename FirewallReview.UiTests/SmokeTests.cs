@@ -137,4 +137,55 @@ public class SmokeTests
         finally { File.Delete(path); }
     }
 
+    [AvaloniaFact]
+    public async Task Import_problems_show_in_the_notice_bar_and_reload_retries_with_the_new_vendor()
+    {
+        var model = new MainViewModel();
+        var good = Path.Combine(AppContext.BaseDirectory, "Fixtures", "palo.csv");
+        var ambiguous = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        var partial = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        try
+        {
+            Assert.False(model.CanReload);
+
+            // Headers that fit neither vendor: the import stops and says how to continue.
+            await File.WriteAllTextAsync(ambiguous, "Name,Source Address,Destination Address,Service,Action\nr1,any,any,any,allow");
+            await model.LoadAsync(ambiguous);
+            Assert.True(model.IsNoticeOpen);
+            Assert.Equal(FluentAvalonia.UI.Controls.InfoBarSeverity.Error, model.NoticeSeverity);
+            Assert.StartsWith("Couldn't open", model.NoticeTitle);
+            Assert.Contains("Choose the vendor", model.NoticeMessage);
+            Assert.True(model.NoticeShowsGuide);
+            Assert.False(model.HasReport);
+            Assert.True(model.CanReload);
+
+            // Choosing the vendor and reloading the same file succeeds, with the absent columns noted.
+            model.VendorIndex = 1;
+            await model.ReloadAsync();
+            Assert.True(model.HasReport);
+            Assert.Equal(FluentAvalonia.UI.Controls.InfoBarSeverity.Warning, model.NoticeSeverity);
+            Assert.Contains("Columns not in this export", model.NoticeMessage);
+            Assert.Contains("1 rules from", model.NoticeMessage);
+
+            // A clean import reports success and names the detected vendor.
+            model.VendorIndex = 0;
+            await model.LoadAsync(good);
+            Assert.Equal(FluentAvalonia.UI.Controls.InfoBarSeverity.Success, model.NoticeSeverity);
+            Assert.Contains("Palo Alto (detected)", model.NoticeMessage);
+
+            // A later failure keeps the previous review on screen and says so.
+            await File.WriteAllTextAsync(partial, "");
+            await model.LoadAsync(partial);
+            Assert.True(model.HasReport);
+            Assert.Contains("The previous review is still shown.", model.NoticeMessage);
+
+            model.OpenEvidenceGuideCommand.Execute(null);
+            Assert.Equal(2, model.ActiveWorkbenchTabIndex);
+        }
+        finally
+        {
+            File.Delete(ambiguous);
+            File.Delete(partial);
+        }
+    }
 }

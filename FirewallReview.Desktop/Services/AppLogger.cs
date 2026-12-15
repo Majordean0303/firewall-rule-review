@@ -8,7 +8,7 @@ public static class AppLogger
 
     public static string LogDirectory { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "FirewallRuleReview",
+        BuildChannel.AppDataFolderName,
         "Logs");
 
     public static void LogInfo(string source, string message) => Write("INFO", source, message);

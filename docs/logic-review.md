@@ -59,8 +59,23 @@ which reinforces the need to validate behavior instead of copying it wholesale.
 Exports must be in actual evaluation order within one rulebase. Full group/object
 resolution, inherited Panorama ordering, port-range containment, combined coverage
 by multiple policies and device-wide FortiOS CIS auditing remain future work.
-The current brace parser flattens configuration contexts; its repeated-name notes
-must be reviewed. Missing optional columns do not prove those constraints absent.
+The brace parser keeps each rule's rulebase (vsys, device group, shared, pre/post)
+and compares rules for shadowing only within one rulebase; Panorama inheritance
+across rulebases is not evaluated. Missing optional columns do not prove those
+constraints absent.
+
+## Accuracy changes after v2.1.0
+
+- Palo Alto service checks (admin, cleartext, database/lateral) match Service and
+  Application together; `web-browsing` counts as cleartext HTTP. On a 3,000-rule
+  synthetic Palo Alto export this moved 403 `web-browsing` permits into the
+  cleartext table; shadow results were identical to the previous build.
+- Shadow analysis indexes earlier rules by context and non-address selector members
+  before the unchanged containment check; risk level is computed once per rule.
+- Logging findings distinguish a missing forwarding profile, `log-end no` and FortiOS
+  `logtraffic utm`; all three still count as logging gaps, so metrics are unchanged.
+- PAN-OS `deviceconfig system login-banner` and `deviceconfig setting management
+  idle-timeout` are read in addition to the older `mgt-config` locations.
 Shadow findings are review candidates, not instructions to delete policies.
 
 Run `dotnet test FirewallReview.Tests`, `dotnet test FirewallReview.UiTests` and

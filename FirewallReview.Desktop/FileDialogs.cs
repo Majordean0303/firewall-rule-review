@@ -10,7 +10,9 @@ internal static class FileDialogs
         {
             Title = title,
             AllowMultiple = false,
-            FileTypeFilter = [new(title) { Patterns = patterns }]
+            // "All files" lets people pick an unsupported file and get an explanation instead of
+            // wondering why their export is hidden in the picker.
+            FileTypeFilter = [new(title) { Patterns = patterns }, new("All files") { Patterns = ["*"] }]
         });
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }

@@ -12,19 +12,44 @@ public static class FortiConfigParser
         public string Get(string key, string fallback = "unknown") => Values.GetValueOrDefault(key, fallback);
     }
     private static string Value(string text) => string.Join(", ", Regex.Matches(text, "\"([^\"]*)\"|([^\\s]+)", RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
+    private static bool HasOpenQuote(string text)
+    {
+        bool open = false;
+        int backslashes = 0;
+        foreach (var ch in text)
+        {
+            // FortiOS writes \" for a quote inside a value and \\ for a backslash, so a quote preceded by an
+            // even run of backslashes (as in "share \\srv\\") still closes the value.
+            if (ch == '"' && backslashes % 2 == 0)
+                open = !open;
+            backslashes = ch == '\\' ? backslashes + 1 : 0;
+        }
+        return open;
+    }
     public static PolicyInput Parse(string raw, CancellationToken token = default)
     {
         var root = new Node("root", "root");
         var stack = new Stack<Node>();
         stack.Push(root);
-        foreach (var rawLine in raw.Split('\n'))
+        var warnings = new List<string>();
+        var dropped = new List<string>();
+        int strayClosers = 0;
+        // A policy that loses its "next" (cut-off capture, hand edits) may be missing settings such as
+        // "set status disable", so it is left out instead of being reviewed with guessed values.
+        void DropIfPolicy(Node node, Node parent)
+        {
+            if (node.Kind == "edit" && parent.Kind == "config" && parent.Name == "firewall policy" && parent.Children.Remove(node))
+                dropped.Add(node.Name);
+        }
+        var lines = raw.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
         {
             token.ThrowIfCancellationRequested();
-            var line = rawLine.Trim();
+            var line = lines[i].Trim();
             if (line.StartsWith("config ") || line.StartsWith("edit "))
             {
                 if (stack.Count >= 128)
-                    throw new InvalidDataException("FortiOS configuration nesting exceeds 128 levels.");
+                    throw new InvalidDataException("FortiOS configuration nesting exceeds 128 levels. Check that the file is a FortiOS configuration.");
                 var split = line.IndexOf(' ');
                 var node = new Node(line[..split], line[(split + 1)..].Trim('"'));
                 stack.Peek().Children.Add(node);
@@ -33,13 +58,30 @@ public static class FortiConfigParser
             else if (line == "next" || line == "end")
             {
                 var expected = line == "next" ? "edit" : "config";
-                if (stack.Count == 1 || stack.Peek().Kind != expected)
-                    throw new InvalidDataException("Unbalanced FortiOS config/edit/next/end structure.");
-                stack.Pop();
+                if (stack.Count > 1 && stack.Peek().Kind == expected)
+                    stack.Pop();
+                else if (stack.Take(stack.Count - 1).Any(n => n.Kind == expected))
+                {
+                    // Close the sections that were left open, up to the one this line ends.
+                    strayClosers++;
+                    while (true)
+                    {
+                        var closing = stack.Pop();
+                        DropIfPolicy(closing, stack.Peek());
+                        if (closing.Kind == expected)
+                            break;
+                    }
+                }
+                else
+                    strayClosers++;
             }
             else if (line.StartsWith("set "))
             {
-                var parts = line[4..].Split(' ', 2);
+                // Banners, certificates and comments can hold a quoted value across several lines.
+                var text = line;
+                while (HasOpenQuote(text) && i + 1 < lines.Length)
+                    text += "\n" + lines[++i].TrimEnd('\r');
+                var parts = text[4..].Split(' ', 2);
                 if (parts.Length == 2)
                     stack.Peek().Values[parts[0]] = Value(parts[1]);
             }
@@ -47,7 +89,19 @@ public static class FortiConfigParser
                 stack.Peek().Values.Remove(line[6..].Trim());
         }
         if (stack.Count != 1)
-            throw new InvalidDataException("Incomplete FortiOS configuration: missing next/end. Export the complete configuration.");
+        {
+            var open = string.Join(" › ", stack.Reverse().Skip(1).Select(n => n.Kind == "edit" ? "edit " + n.Name : n.Name));
+            warnings.Add($"The capture ends inside '{open}', so it may be cut off. Settings after that point are missing; capture the complete configuration and select Reload.");
+            while (stack.Count > 1)
+            {
+                var closing = stack.Pop();
+                DropIfPolicy(closing, stack.Peek());
+            }
+        }
+        if (strayClosers > 0)
+            warnings.Add($"{strayClosers} 'next' or 'end' line(s) did not match an open section. Check that the capture was not edited by hand or mixed with other output.");
+        if (dropped.Count > 0)
+            warnings.Add($"Left out {dropped.Count} incomplete firewall policy entr{(dropped.Count == 1 ? "y" : "ies")} ({string.Join(", ", dropped.Take(8))}{(dropped.Count > 8 ? ", …" : "")}) because the capture did not close them.");
         var rules = new List<PolicyRule>();
         var cis = new Dictionary<string, CisCheck>();
         var nist = new Dictionary<string, object?>
@@ -65,7 +119,11 @@ public static class FortiConfigParser
         int policy6Count = 0;
         int dosPolicyCount = 0;
 
-        var notes = new List<string> { "FortiOS configuration import: hit counters are unknown; named objects/groups are not expanded. Supply policy CSV counters for usage review. Missing explicit settings need evidence. Only config firewall policy is imported; policy6, local-in, proxy policies, NAT and routing are outside this scan." };
+        var notes = new List<string>
+        {
+            HitCounterMerge.UnknownCountersNote,
+            "FortiOS configuration import: named objects/groups are not expanded and missing explicit settings need evidence. Only config firewall policy is imported; policy6, local-in, proxy policies, NAT and routing are outside this scan."
+        };
         void Record(string key, CisCheck check, string scope)
         {
             check = check with
@@ -207,7 +265,9 @@ public static class FortiConfigParser
         }
         Visit(root, "root");
         if (rules.Count == 0)
-            throw new InvalidDataException("No config firewall policy entries found. Include the complete firewall policy section or use a policy CSV.");
+            throw new InvalidDataException(warnings.Count > 0
+                ? "No complete firewall policy entries were found: " + string.Join(" ", warnings)
+                : "No 'config firewall policy' entries were found. Capture 'show full-configuration firewall policy' (per VDOM if VDOMs are used), or open a policy CSV export instead.");
         nist["insecure_mgt_profiles"] = insecureInterfaces;
         if (dosPolicyCount > 0)
             nist["dos_policies"] = dosPolicyCount;
@@ -222,6 +282,6 @@ public static class FortiConfigParser
             nist["default_deny_enforced"] = isDeny;
             nist["default_deny_logged"] = isDeny && !lastActive.Get("Log").Equals("disabled", StringComparison.OrdinalIgnoreCase) && !lastActive.Get("Log").Equals("unknown", StringComparison.OrdinalIgnoreCase);
         }
-        return new(FirewallVendor.Fortinet, rules, notes, nist, cis);
+        return new(FirewallVendor.Fortinet, rules, notes, nist, cis) { ImportWarnings = warnings };
     }
 }

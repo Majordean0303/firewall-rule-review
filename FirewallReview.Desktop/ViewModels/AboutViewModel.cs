@@ -52,7 +52,7 @@ public partial class AboutViewModel : ObservableObject
     [ObservableProperty] private UpdateCheckResult? _latestCheckResult;
 
     [ObservableProperty] private bool _isChangelogVisible;
-    [ObservableProperty] private string _changelogToggleText = "View Changelog & Release History";
+    [ObservableProperty] private string _changelogToggleText = "Show release history";
     [ObservableProperty] private string _changelogToggleSymbol = "Document";
 
     public bool HasReleaseNotes => !string.IsNullOrWhiteSpace(ReleaseNotesPreview);
@@ -114,7 +114,7 @@ public partial class AboutViewModel : ObservableObject
     private void ToggleChangelog()
     {
         IsChangelogVisible = !IsChangelogVisible;
-        ChangelogToggleText = IsChangelogVisible ? "Hide Changelog" : "View Changelog & Release History";
+        ChangelogToggleText = IsChangelogVisible ? "Hide release history" : "Show release history";
         ChangelogToggleSymbol = IsChangelogVisible ? "ChevronUp" : "Document";
     }
 

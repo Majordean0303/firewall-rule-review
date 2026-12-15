@@ -37,6 +37,37 @@ public static class PanosParser
                     yield return item;
             }
     }
+    /// <summary>Rulebase label and vsys/device-group scope for a security rulebase found at <paramref name="path"/>.</summary>
+    private static (string Context, string Scope) RulebaseContext(List<string> path)
+    {
+        string scope = "";
+        for (int i = 0; i < path.Count; i++)
+        {
+            if (path[i] is "vsys" or "device-group" && i + 1 < path.Count)
+                scope = path[i + 1];
+            else if (path[i] == "shared" && scope.Length == 0)
+                scope = "shared";
+        }
+        var kind = path.Count > 0 ? path[^1] : "rulebase";
+        var context = scope.Length == 0 ? kind : kind == "rulebase" ? scope : $"{scope} {kind}";
+        return (context, scope);
+    }
+
+    /// <summary>Rows of <c>show rule-hit-count</c> output: rule name, vsys, hit count and last hit.</summary>
+    public static IEnumerable<(string Scope, string Name, string Count, string Last)> ParseHitCountLines(string raw)
+    {
+        foreach (var line in raw.Split('\n'))
+        {
+            var match = Regex.Match(line.Trim(), @"^(.*?)\s+(vsys\d+|shared|-)\s+(\d+)\s+(.*)$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+            if (!match.Success)
+                continue;
+            var name = match.Groups[1].Value.Trim().Trim('"', '\'');
+            var remainder = match.Groups[4].Value.Trim();
+            var date = Regex.Match(remainder, @"^([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})");
+            yield return (match.Groups[2].Value, name, match.Groups[3].Value, remainder.StartsWith('-') ? "none" : date.Success ? date.Groups[1].Value : remainder[..Math.Min(24, remainder.Length)].Trim());
+        }
+    }
+
     public static PolicyInput Parse(string raw, CancellationToken token = default)
     {
         token.ThrowIfCancellationRequested();
@@ -44,6 +75,7 @@ public static class PanosParser
         var stack = new Stack<Node>();
         stack.Push(root);
         var notes = new List<string>();
+        var warnings = new List<string>();
         foreach (var rawLine in raw.Split('\n'))
         {
             token.ThrowIfCancellationRequested();
@@ -87,48 +119,72 @@ public static class PanosParser
             }
         }
         if (stack.Count > 1)
-            notes.Add("Configuration contains unclosed braces; verify the complete export.");
-        var rules = new Dictionary<string, Node>();
+            warnings.Add("The capture ends with unclosed braces, so it may be cut off. Rules after the cut are missing; capture the complete configuration and select Reload.");
+        // Each rule keeps the rulebase it came from (vsys, device group, shared; pre/post), so
+        // rules with the same name in different contexts are all reviewed and never compared.
+        var rules = new List<(string Context, string Scope, string Name, Node Data)>();
+        var seen = new HashSet<(string, string)>();
         int decryptionCount = 0;
         int natCount = 0;
-        foreach (var (key, node) in Walk(root))
+        void Collect(Node node, List<string> path)
         {
-            if (key == "security" && node.GetValueOrDefault("rules") is Node security)
-                foreach (var (name, value) in security)
-                    if (value is Node data)
-                    {
-                        if (rules.ContainsKey(name))
-                            notes.Add($"Repeated rule name '{name}' across configuration contexts; last occurrence retained.");
-                        rules[name] = data;
-                    }
-            if (key == "decryption" && node.GetValueOrDefault("rules") is Node decRules)
-                decryptionCount += decRules.Count(kv => kv.Value is Node);
-            if (key == "nat" && node.GetValueOrDefault("rules") is Node natRules)
-                natCount += natRules.Count(kv => kv.Value is Node);
+            foreach (var (key, value) in node)
+            {
+                if (value is not Node child)
+                    continue;
+                if (key == "security" && child.GetValueOrDefault("rules") is Node security)
+                {
+                    var (context, scope) = RulebaseContext(path);
+                    foreach (var (name, ruleValue) in security)
+                        if (ruleValue is Node data)
+                        {
+                            if (!seen.Add((context, name)))
+                            {
+                                warnings.Add($"Rule name '{name}' appears twice in rulebase '{context}'; only the last one is reviewed.");
+                                rules.RemoveAll(r => r.Context == context && r.Name == name);
+                            }
+                            rules.Add((context, scope, name, data));
+                        }
+                }
+                if (key == "decryption" && child.GetValueOrDefault("rules") is Node decRules)
+                    decryptionCount += decRules.Count(kv => kv.Value is Node);
+                if (key == "nat" && child.GetValueOrDefault("rules") is Node natRules)
+                    natCount += natRules.Count(kv => kv.Value is Node);
+                path.Add(key);
+                Collect(child, path);
+                path.RemoveAt(path.Count - 1);
+            }
         }
-        var hits = new Dictionary<string, (string Count, string Last)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in raw.Split('\n'))
-        {
-            var match = Regex.Match(line.Trim(), @"^(.*?)\s+(vsys\d+|shared|-)\s+(\d+)\s+(.*)$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
-            if (!match.Success)
-                continue;
-            var name = match.Groups[1].Value.Trim().Trim('"', '\'');
-            var remainder = match.Groups[4].Value.Trim();
-            var date = Regex.Match(remainder, @"^([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})");
-            hits[name] = (match.Groups[3].Value, remainder.StartsWith('-') ? "none" : date.Success ? date.Groups[1].Value : remainder[..Math.Min(24, remainder.Length)].Trim());
-        }
+        Collect(root, []);
+        var contexts = rules.Select(r => r.Context).Distinct().ToList();
+        if (contexts.Count > 1)
+            notes.Add($"Rules come from {contexts.Count} rulebases ({string.Join(", ", contexts)}). Shadow checks compare rules only within the same rulebase; Panorama shared and device-group inheritance is not evaluated.");
+
+        var hits = ParseHitCountLines(raw).ToList();
         var rows = new List<PolicyRule>();
         int position = 0;
-        foreach (var (name, data) in rules)
+        foreach (var (context, scope, name, data) in rules)
         {
             token.ThrowIfCancellationRequested();
-            var observed = hits.TryGetValue(name, out var hit);
+            var hitEntries = hits.Where(h => h.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
+            var match = scope.Length == 0 ? default : hitEntries.LastOrDefault(h => h.Scope.Equals(scope, StringComparison.OrdinalIgnoreCase));
+            if (match.Name is null)
+            {
+                // A line from another vsys never applies; lines without a scope apply only when they agree.
+                var compatible = hitEntries.Where(h => HitCounterMerge.ScopesAgree(h.Scope, scope)).ToList();
+                if (compatible.Count > 0 && compatible.Select(h => (h.Count, h.Last)).Distinct().Count() == 1)
+                    match = compatible[^1];
+            }
+            var observed = match.Name is not null;
+            var hit = (match.Count, match.Last);
             var ruleName = Get(data, "disabled") == "yes" ? name + "_Disabled" : name;
             bool hasProfile = data.TryGetValue("profile-setting", out var ps) && (ps is not Node psNode || psNode.Count > 0);
             bool hasTag = data.TryGetValue("tag", out var tg) && (tg is not Node tgNode || tgNode.Count > 0 || Get(data, "tag").Length > 0);
             rows.Add(new(++position, new(StringComparer.OrdinalIgnoreCase)
             {
                 ["Name"] = ruleName,
+                ["Rulebase"] = context,
+                ["Scope"] = scope.Length > 0 ? scope : "-",
                 ["Disabled"] = Get(data, "disabled", "no"),
                 ["Negate Source"] = Get(data, "negate-source", "no"),
                 ["Negate Destination"] = Get(data, "negate-destination", "no"),
@@ -144,10 +200,13 @@ public static class PanosParser
                 ["Action"] = Get(data, "action", "deny"),
                 ["Profile"] = hasProfile ? "Configured" : "none",
                 ["Options"] = Get(data, "log-setting", "none"),
+                ["Log At Session Start"] = Get(data, "log-start", "no"),
+                ["Log At Session End"] = Get(data, "log-end", "yes"),
                 ["Tags"] = hasTag ? "Configured" : "none",
                 ["Rule Usage Hit Count"] = observed ? hit.Count : "unknown",
                 ["Last Hit Date"] = observed ? hit.Last : "unknown",
-                ["NIST Documented"] = Get(data, "description").Length > 0 ? "Yes" : "No"
+                ["NIST Documented"] = Get(data, "description").Length > 0 ? "Yes" : "No",
+                ["Description"] = SecretRedactor.Redact(Get(data, "description"))
             }));
         }
         var nist = new Dictionary<string, object?>
@@ -170,12 +229,12 @@ public static class PanosParser
                             insecure.Add($"{name} ({string.Join(", ", protocols)})");
                     }
         nist["insecure_mgt_profiles"] = insecure;
-        var last = rules.LastOrDefault(r => Get(r.Value, "disabled") != "yes");
-        if (last.Value is not null)
+        var last = rules.LastOrDefault(r => Get(r.Data, "disabled") != "yes");
+        if (last.Data is not null)
         {
-            var isDeny = Get(last.Value, "action", "deny") == "deny" && Get(last.Value, "source", "any") is "any" or "True" && Get(last.Value, "destination", "any") is "any" or "True";
+            var isDeny = Get(last.Data, "action", "deny") == "deny" && Get(last.Data, "source", "any") is "any" or "True" && Get(last.Data, "destination", "any") is "any" or "True";
             nist["default_deny_enforced"] = isDeny;
-            nist["default_deny_logged"] = isDeny && (Get(last.Value, "log-setting").Length > 0 || Get(last.Value, "log-end") == "yes");
+            nist["default_deny_logged"] = isDeny && (Get(last.Data, "log-setting").Length > 0 || Get(last.Data, "log-end") == "yes");
         }
         if (Regex.Match(raw, @"^hostname:\s*(\S+)", RegexOptions.Multiline) is { Success: true } hostMatch)
             nist["hostname"] = hostMatch.Groups[1].Value;
@@ -200,13 +259,32 @@ public static class PanosParser
             { "mgmt_acls", new("Unknown", "Not captured", "Management Interface ACLs") },
             { "zone_protection", new("Unknown", "Not captured", "Untrust Zone Protection") }
         };
+        string? idleTimeout = null, banner = null;
+        bool idleSection = false, bannerSection = false;
         foreach (var (key, node) in Walk(root))
         {
+            if (key == "deviceconfig")
+            {
+                if (node.GetValueOrDefault("system") is Node system)
+                {
+                    bannerSection = true;
+                    if (Get(system, "login-banner").Length > 0)
+                        banner = Get(system, "login-banner");
+                }
+                if (Child(node, "setting").GetValueOrDefault("management") is Node management)
+                {
+                    idleSection = true;
+                    if (Get(management, "idle-timeout").Length > 0)
+                        idleTimeout = Get(management, "idle-timeout");
+                }
+            }
             if (key == "mgt-config")
             {
-                var timeout = Get(Child(node, "authentication"), "idle-timeout");
-                cis["idle_timeout"] = new(int.TryParse(timeout, out var minutes) && minutes is > 0 and <= 10 ? "Pass" : timeout.Length == 0 ? "Unknown" : "Fail", int.TryParse(timeout, out _) ? timeout + " mins" : timeout == "never" ? "Never" : "Not Configured", cis["idle_timeout"].Desc);
-                cis["login_banner"] = new(Get(node, "login-banner").Length > 0 ? "Pass" : "Fail", Get(node, "login-banner").Length > 0 ? "Configured" : "Not Configured", cis["login_banner"].Desc);
+                idleSection = bannerSection = true;
+                if (Get(Child(node, "authentication"), "idle-timeout").Length > 0)
+                    idleTimeout ??= Get(Child(node, "authentication"), "idle-timeout");
+                if (Get(node, "login-banner").Length > 0)
+                    banner ??= Get(node, "login-banner");
                 var pwd = Child(node, "password-complexity");
                 int.TryParse(Get(pwd, "minimum-length"), out var length);
                 cis["pwd_complexity"] = Get(pwd, "enabled") == "yes" ? new(length >= 12 ? "Pass" : "Fail", length >= 12 ? $"Enforced (Min {length})" : $"Weak (Min {length})", cis["pwd_complexity"].Desc) : new("Fail", "Missing/Weak", cis["pwd_complexity"].Desc);
@@ -255,8 +333,17 @@ public static class PanosParser
                     nist["admin_lockout"] = $"Attempts: {(attempts.Length > 0 ? attempts : "unset")}, Lockout: {(lockTime.Length > 0 ? lockTime + "m" : "unset")}";
             }
         }
+        if (idleTimeout is not null)
+            cis["idle_timeout"] = new(int.TryParse(idleTimeout, out var minutes) && minutes is > 0 and <= 10 ? "Pass" : "Fail",
+                int.TryParse(idleTimeout, out _) ? idleTimeout + " mins" : idleTimeout == "never" ? "Never" : idleTimeout, cis["idle_timeout"].Desc);
+        else if (idleSection)
+            cis["idle_timeout"] = new("Fail", "Not set (PAN-OS default 60 mins)", cis["idle_timeout"].Desc);
+        if (banner is not null)
+            cis["login_banner"] = new("Pass", "Configured", cis["login_banner"].Desc);
+        else if (bannerSection)
+            cis["login_banner"] = new("Fail", "Not Configured", cis["login_banner"].Desc);
         if (rows.Count == 0)
-            throw new InvalidDataException("No Palo Alto security rules found. Supply the complete brace-format security rule export.");
-        return new(FirewallVendor.PaloAlto, rows, notes, nist, cis);
+            throw new InvalidDataException("No Palo Alto security rules were found in this text. Capture the complete brace-format configuration (it must include rulebase › security › rules), or choose Fortinet if this is a FortiOS file. Policy review › Evidence guide lists the commands.");
+        return new(FirewallVendor.PaloAlto, rows, notes, nist, cis) { ImportWarnings = warnings };
     }
 }

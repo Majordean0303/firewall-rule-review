@@ -2,6 +2,48 @@
 
 Changes for Firewall Rule Review are tracked independently from the other network applications.
 
+## [Unreleased]
+
+### Changed
+- Import problems now appear in a notice bar above the review, saying what went wrong and what to do next, with a link to the Evidence guide. A successful import confirms the rule count, file and vendor, and lists any import notes.
+- CSV and XLSX imports skip rows they cannot read instead of rejecting the whole file. The notice and every report list the skipped rows by line number.
+- Only name, source, destination, service and action (plus Status for Fortinet) are required columns. Other columns missing from an export are recorded as unknown, and the checks that need them show **Needs evidence**.
+- Semicolon- and tab-delimited CSV files are read. Blank or repeated headers are renamed with a note, and empty trailing columns are ignored.
+- Files that are open in Excel or another program can be read.
+- A cut-off or hand-edited FortiOS capture no longer stops the import. Complete policies are reviewed, incomplete ones are left out with a note, and quoted values that span several lines are read correctly.
+- PAN-OS XML and set-format captures, older .xls workbooks and damaged workbooks are recognised, with instructions for getting a file the app can read.
+- Palo Alto administrative, cleartext and database checks read the Application column as well as Service, so rules such as `ms-rdp`, `web-browsing` or `mssql-db` on `application-default` are flagged. Results for exports that use these applications change accordingly.
+- PAN-OS captures with several virtual systems, device groups or pre/post rulebases keep every rule, record its rulebase, match hit counters by vsys and compare rules for shadowing only within the same rulebase.
+- Logging findings say what the export shows: no log forwarding profile, log-at-session-end turned off, or FortiOS `logtraffic utm` (security events only) instead of always "logging disabled".
+- The PAN-OS login banner and administrator idle timeout are read from `deviceconfig`, where PAN-OS stores them; an unset idle timeout is reported as the 60-minute default.
+- Secrets in imported policy fields are redacted when the file is read, so the inspector, every export and copied evidence show them as `[REDACTED]`. CSV exports prefix cells that would run as spreadsheet formulas.
+- One navigation: the side pane is the only page selector, in review order (Rules, Review alerts, Compliance, Reports, Evidence guide). The duplicate tab strip and the "Policy Review" entry that only repeated the current page are gone, and the page title names the page.
+- The app opens on Rules instead of the Evidence guide.
+- The Settings page is removed. Theme and zoom stay in the title bar and the site name and vendor next to **Open evidence…**; all four are still remembered between launches.
+- About is centred at a readable width like the rest of the suite, with a one-line build summary; the capability list that repeated the README is gone.
+- Shadow analysis of large rulebases is much faster; a 10,000-rule review takes about 10 seconds instead of over a minute.
+- Rule views in the Rules tab have plain names with counts (for example "No inspection profile (3)"); exports keep the original sheet names.
+- Findings in the rule inspector show as severity badges, and the compliance detail uses the same layout as the alert detail.
+
+### Added
+- **Reload** button and F5 to read the last file again after changing the vendor or site name.
+- Drag a file onto any review page to open it, or press Ctrl+O.
+- **Show these rules** on review alerts and compliance checks opens the Rules tab with only the affected rules; a bar above the grid names the source and returns to all rules.
+- **Go to covering rule** on shadowed rules selects the earlier rule that covers it.
+- The Imported, High, Medium and Low figures above the tabs open the matching rules, and the review score opens a breakdown of its six domains.
+- **Add hit counters** reads rule usage counters from a policy list export (Policy ID or Name and Hit Count) or PAN-OS `show rule-hit-count` output and reviews the rules again. FortiOS configuration imports offer it straight after import, and Reload keeps the added counters.
+- Theme, interface scale, default site name and vendor are kept between launches.
+- Reports are named after the site, the rule view (for CSV) and the date, and the save confirmation offers **Open file** and **Show in folder**.
+- Before the first import every review page shows one way to start (**Open evidence…** or **What to collect**) instead of empty grids and filters with nothing to choose.
+
+### Fixed
+- A CSV with a quote that is never closed is refused with the line number instead of silently losing every row after it.
+- Hit counters never cross a vsys or VDOM: a counter from another scope, or one that cannot be told apart from rules with the same name or policy ID, leaves the rule unknown. FortiOS counters match by policy ID first, and counter files may carry a VDOM or Virtual System column.
+- Palo Alto exports without Application or URL Category evidence report the service and any-address checks as Needs evidence instead of passing them.
+- A FortiOS value ending in an escaped backslash no longer swallows the policies after it.
+- CSV exports with a blank first line, and exports saved as Western European (non-UTF-8) text, are read correctly; the latter is noted on import.
+- A failed or cancelled open no longer relabels the review on screen or drops the hit counters added for it.
+
 ## [2.1.0] - 2026-12-10
 
 ### Added

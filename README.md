@@ -38,8 +38,8 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 | See what the scan flagged and why | **Review Alerts** | [20 checks with observation, impact, remediation and verification commands](#review-alerts) |
 | Map findings to a standard for an audit | **Compliance** | [Nine frameworks with finding, evidence gap and manual review states](#compliance) |
 | Hand the result to a customer or auditor | **Reports** | [PDF, Word, Excel, Markdown, JSON and filtered CSV](#reports) |
-| Change theme, scale or default import settings | **Settings** | [Appearance and defaults](#appearance-and-scaling) |
-| Check what an upgrade changes | **About & System** | [Release history and incoming release notes](#updates) |
+| Change theme or scale | Title bar | [Appearance and scaling](#appearance-and-scaling) |
+| Check what an upgrade changes | **About** | [Release history and incoming release notes](#updates) |
 
 <a id="downloads"></a>
 
@@ -289,7 +289,7 @@ Open **Reports** to export the review. All formats are generated on your compute
 
 ## Appearance and scaling
 
-**Settings** chooses **System**, **Dark** (default) or **Light** theme; the title bar toggle switches between Dark and Light and stays in step with Settings. **Display Density & UI Scaling** offers Auto and fixed presets from 75% to 125%. Zoom at any time with the title bar control or <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>Ctrl</kbd> + <kbd>-</kbd> and <kbd>Ctrl</kbd> + <kbd>0</kbd>. Settings also holds the default site label and import vendor.
+The title bar toggle switches between **Dark** (default) and **Light**. Zoom at any time with the title bar control or <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>Ctrl</kbd> + <kbd>-</kbd> and <kbd>Ctrl</kbd> + <kbd>0</kbd>; the default is automatic scaling for the display. The theme, zoom, site name and import vendor are remembered between launches.
 
 ## Screenshots
 
@@ -297,11 +297,12 @@ All screenshots use the bundled synthetic eight-rule Palo Alto sample.
 
 | | Dark | Light |
 | --- | --- | --- |
-| Policy review | ![Policy review, dark](assets/screenshots/policy-review-dark.png) | ![Policy review, light](assets/screenshots/policy-review-light.png) |
+| Start page | ![Start page, dark](assets/screenshots/start-dark.png) | ![Start page, light](assets/screenshots/start-light.png) |
+| Rules | ![Rules, dark](assets/screenshots/policy-review-dark.png) | ![Policy review, light](assets/screenshots/policy-review-light.png) |
 | Review alerts | ![Review alerts, dark](assets/screenshots/review-alerts-dark.png) | ![Review alerts, light](assets/screenshots/review-alerts-light.png) |
 | Compliance | ![Compliance, dark](assets/screenshots/compliance-dark.png) | ![Compliance, light](assets/screenshots/compliance-light.png) |
-| Settings | ![Settings, dark](assets/screenshots/settings-dark.png) | ![Settings, light](assets/screenshots/settings-light.png) |
-| About & System | ![About and System, dark](assets/screenshots/about-dark.png) | ![About and System, light](assets/screenshots/about-light.png) |
+| Reports | ![Reports, dark](assets/screenshots/reports-dark.png) | ![Reports, light](assets/screenshots/reports-light.png) |
+| About | ![About, dark](assets/screenshots/about-dark.png) | ![About, light](assets/screenshots/about-light.png) |
 
 <a id="updates"></a>
 

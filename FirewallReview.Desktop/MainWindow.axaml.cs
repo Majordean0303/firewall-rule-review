@@ -17,7 +17,6 @@ public partial class MainWindow : Window
     private readonly AppState _appState;
     private readonly INavigationService _navigationService;
     private readonly WorkbenchView _workbenchView;
-    private readonly SettingsView _settingsView;
     private readonly AboutView _aboutView;
     private bool _isSyncingNavigation;
 
@@ -26,27 +25,25 @@ public partial class MainWindow : Window
     {
     }
 
-    private MainWindow((MainViewModel Model, AppState State, INavigationService Nav, SettingsViewModel Settings, AboutViewModel About) g)
-        : this(g.Model, g.State, g.Nav, g.Settings, g.About)
+    private MainWindow((MainViewModel Model, AppState State, INavigationService Nav, AboutViewModel About) g)
+        : this(g.Model, g.State, g.Nav, g.About)
     {
     }
 
-    private static (MainViewModel, AppState, INavigationService, SettingsViewModel, AboutViewModel) CreateDefaultGraph()
+    private static (MainViewModel, AppState, INavigationService, AboutViewModel) CreateDefaultGraph()
     {
         var state = new AppState();
         var updater = new UpdateService();
         var nav = new NavigationService();
         var about = new AboutViewModel(updater);
         var model = new MainViewModel(state, updater, nav, about);
-        var settings = new SettingsViewModel(state, model);
-        return (model, state, nav, settings, about);
+        return (model, state, nav, about);
     }
 
     public MainWindow(
         MainViewModel model,
         AppState appState,
         INavigationService navigationService,
-        SettingsViewModel settingsViewModel,
         AboutViewModel aboutViewModel)
     {
         InitializeComponent();
@@ -56,12 +53,17 @@ public partial class MainWindow : Window
         DataContext = _model;
 
         _workbenchView = new WorkbenchView { DataContext = _model };
-        _settingsView = new SettingsView { DataContext = settingsViewModel };
         _aboutView = new AboutView { DataContext = aboutViewModel };
 
         Closing += (_, _) => _model.CancelCommand.Execute(null);
         RootNavigation.SelectionChanged += OnNavigationSelectionChanged;
         _navigationService.Navigated += NavigateByTag;
+        // Keep the side navigation in step when the review moves to another page (for example "Show these rules").
+        _model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.ActiveWorkbenchTabIndex) && ReferenceEquals(RootNavigation.Content, _workbenchView))
+                ShowContent(_workbenchView, $"Tab:{_model.ActiveWorkbenchTabIndex}");
+        };
         _appState.UiScaleChanged += _ => Avalonia.Threading.Dispatcher.UIThread.Post(UpdateResponsiveLayout);
 
         ScalingChanged += (_, _) => _appState.SetDetectedRenderScaling(RenderScaling);
@@ -74,8 +76,10 @@ public partial class MainWindow : Window
 
         UpdateTitleBarMetrics();
         ConfigureResponsiveLayout();
-        NavigateByTag("Workbench");
+        NavigateByTag(WorkbenchTag);
     }
+
+    private string WorkbenchTag => $"Tab:{_model.ActiveWorkbenchTabIndex}";
 
     public void NavigateByTag(string tag)
     {
@@ -89,14 +93,11 @@ public partial class MainWindow : Window
 
         switch (tag)
         {
-            case "Settings":
-                ShowContent(_settingsView, "Settings");
-                break;
             case "About":
                 ShowContent(_aboutView, "About");
                 break;
             default:
-                ShowContent(_workbenchView, "Workbench");
+                ShowContent(_workbenchView, WorkbenchTag);
                 break;
         }
     }
@@ -200,9 +201,32 @@ public partial class MainWindow : Window
         // collapsed only by the user via the hamburger button (no width-driven collapse).
     }
 
+    // Keyboard shortcuts return to the review page that was last open.
+    private void ShowWorkbench()
+    {
+        if (!ReferenceEquals(RootNavigation.Content, _workbenchView))
+            NavigateByTag(WorkbenchTag);
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.Handled)
+            return;
+        if (e.KeyModifiers == KeyModifiers.Control && e.Key == Key.O)
+        {
+            ShowWorkbench();
+            _ = _workbenchView.OpenEvidenceAsync();
+            e.Handled = true;
+            return;
+        }
+        if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.F5)
+        {
+            ShowWorkbench();
+            _ = _workbenchView.ReloadAsync();
+            e.Handled = true;
+            return;
+        }
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             if (e.Key is Key.OemPlus or Key.Add)

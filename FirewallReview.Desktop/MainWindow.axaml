@@ -21,10 +21,10 @@
               DoubleTapped="OnTitleBarDoubleTapped">
 
             <!-- App Icon & Title -->
-            <Grid x:Name="TitleBarLeadingContent" Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="14,0,0,0">
-                <Image Source="/Assets/app_64.png" Width="20" Height="20" Margin="0,0,10,0" VerticalAlignment="Center"/>
+            <Grid x:Name="TitleBarLeadingContent" Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="16,0,0,0">
+                <Image Source="/Assets/app_64.png" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="1" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                           Text="{Binding ApplicationTitle}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
+                           Text="{Binding ApplicationTitle}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
             </Grid>
 
             <!-- Trailing Content: Update Pill, UI Zoom Controls, Developer Tag & Theme Toggle -->
@@ -57,18 +57,18 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button x:Name="ZoomOutButton" MinWidth="0" MinHeight="0" Command="{Binding ZoomOutCommand}"
                                 Background="Transparent" BorderThickness="0" Padding="6,0" Height="22" Cursor="Hand"
-                                ToolTip.Tip="Zoom Out (Ctrl -)">
-                            <TextBlock Text="-" FontSize="14" FontWeight="Bold"/>
+                                ToolTip.Tip="Zoom out (Ctrl -)" AutomationProperties.Name="Zoom out">
+                            <ui:SymbolIcon Symbol="Remove" FontSize="12"/>
                         </Button>
                         <Button x:Name="ResetZoomButton" MinWidth="0" MinHeight="0" Command="{Binding ResetZoomCommand}"
                                 Background="Transparent" BorderThickness="0" Padding="4,0" Height="22" Cursor="Hand"
-                                ToolTip.Tip="Reset Zoom (Ctrl 0)">
-                            <TextBlock Text="{Binding UiScaleText}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                ToolTip.Tip="Reset zoom (Ctrl 0)">
+                            <TextBlock Text="{Binding UiScaleText}" FontSize="12" FontWeight="Medium" VerticalAlignment="Center"/>
                         </Button>
                         <Button x:Name="ZoomInButton" MinWidth="0" MinHeight="0" Command="{Binding ZoomInCommand}"
                                 Background="Transparent" BorderThickness="0" Padding="6,0" Height="22" Cursor="Hand"
-                                ToolTip.Tip="Zoom In (Ctrl +)">
-                            <TextBlock Text="+" FontSize="14" FontWeight="Bold"/>
+                                ToolTip.Tip="Zoom in (Ctrl +)" AutomationProperties.Name="Zoom in">
+                            <ui:SymbolIcon Symbol="Add" FontSize="12"/>
                         </Button>
                     </StackPanel>
                 </Border>
@@ -83,7 +83,7 @@
                         VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="6">
                         <ui:SymbolIcon Symbol="Contact" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                        <TextBlock Text="By Yash Nalawde" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock Text="By Yash Nalawde" FontSize="12" FontWeight="Medium" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Border>
 
@@ -97,10 +97,10 @@
                         MinHeight="28"
                         Padding="12,0"
                         Cursor="Hand"
-                        ToolTip.Tip="Switch between Dark and Light Mode">
+                        ToolTip.Tip="Switch theme: Dark, Light or follow Windows">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <ui:SymbolIcon Symbol="{Binding ThemeSymbol}" FontSize="14" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
-                        <TextBlock x:Name="ThemeButtonLabel" Text="{Binding ThemeButtonText}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"/>
+                        <ui:SymbolIcon Symbol="{Binding ThemeSymbol}" FontSize="14" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                        <TextBlock x:Name="ThemeButtonLabel" Text="{Binding ThemeButtonText}" VerticalAlignment="Center" FontSize="12" FontWeight="Medium"/>
                     </StackPanel>
                 </Button>
             </StackPanel>

@@ -4,6 +4,8 @@ Changes for Firewall Rule Review are tracked independently from the other networ
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-15
+
 ### Changed
 - Import problems now appear in a notice bar above the review, saying what went wrong and what to do next, with a link to the Evidence guide. A successful import confirms the rule count, file and vendor, and lists any import notes.
 - CSV and XLSX imports skip rows they cannot read instead of rejecting the whole file. The notice and every report list the skipped rows by line number.
@@ -43,6 +45,26 @@ Changes for Firewall Rule Review are tracked independently from the other networ
 - A FortiOS value ending in an escaped backslash no longer swallows the policies after it.
 - CSV exports with a blank first line, and exports saved as Western European (non-UTF-8) text, are read correctly; the latter is noted on import.
 - A failed or cancelled open no longer relabels the review on screen or drops the hit counters added for it.
+- A Fortinet rule with a blank or unrecognised status is reviewed as active and labelled **Unknown status**, instead of being left out of every check while the report passed.
+- Blank source, destination, service, zone, action or status cells are recorded as unknown with an import note, so the checks that need them show **Needs evidence** instead of passing. Wildcard zone, negated address, broad application, any-source, broad prefix and shadowing alerts now also report **Needs evidence** when their columns are missing; on Palo Alto, absent negation columns do the same for the negation checks.
+- FortiOS IPv6 addresses (`srcaddr6`, `dstaddr6`) and user groups are reviewed, and an IPv4-only rule is never reported as shadowing a rule that also carries IPv6 traffic.
+- PAN-OS rule type, HIP and device constraints are kept, so an interzone rule is no longer reported as shadowing an intrazone rule.
+- Palo Alto `application-default` with application `any` is a broad-service compliance finding, matching the review alert.
+- Hit counters from a Palo Alto CSV export never cross a vsys: the rule's VSYS column is matched too. Rules the counter file does not cover become unknown, as the import note says, instead of keeping a zero from the export.
+- Rule names, addresses and services are no longer redacted ("Password reset portal" stays as it is); secrets in descriptions and other free text still are.
+- Merged cells in an XLSX export apply to every rule they span. UTF-16 CSV files no longer get a Latin-1 note.
+- The Excel workbook saves when a field is longer than an Excel cell allows; the cell is shortened and marked. CSV exports start with a byte-order mark so Excel shows accented names correctly. Rule names with asterisks keep them in the Word report.
+- Export buttons wait while a review is loading instead of dropping the export without a message, and a report open in Excel gets the "close the file" hint.
+- In-app updates check the address that is actually downloaded, accept only a Windows installer, and stop a download that is larger than the release manifest states.
+- The title-bar theme button cycles Dark, Light and System, so following the Windows theme is reachable again without the Settings page.
+- Grid cells line up with their column headings, zoom buttons use icons, the start page shows one **Open evidence…** button, and the compliance summary counts in plain English ("1 manual review").
+- A grade of A or B now needs at least 70% evidence confidence; below that the grade stops at C and says it is capped by limited evidence.
+- A rule whose action was not exported is reviewed as a possible permit. A shadowed rule whose covering rule has no exported negation says to confirm the negation before removing it.
+- A FortiOS value whose quote is never closed no longer swallows the policies after it; the line is named in an import note.
+- Title rows above the column headers are skipped with a note, a binary file is named as such instead of as a quote problem, an address object named like a number ("10") is no longer read as an IP address, and PAN-OS hit-count output without a vsys column is read.
+- A missing release manifest is reported as a failed update check instead of "up to date".
+- Shadow analysis indexes addresses as well as zones and services: a 30,000-rule review takes about 5 seconds instead of over 20.
+- Device configuration checks moved from the rule inspector to the Compliance page, so the rule inspector has no tab strip. Selected rows keep their status badges readable, the Hits column sits next to Action, the alert detail shows status and severity badges, and the About page uses neutral support buttons on the spacing grid.
 
 ## [2.1.0] - 2026-12-10
 

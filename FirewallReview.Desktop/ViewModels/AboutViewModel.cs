@@ -84,6 +84,19 @@ public partial class AboutViewModel : ObservableObject
         ChangelogHistory.Clear();
 
         ChangelogHistory.Add(new ChangelogEntryItem(
+            "v2.2.0",
+            "2026-12-15",
+            "Missing evidence is never a pass, tolerant imports, faster and more accurate shadowing, one navigation",
+            new ObservableCollection<string>
+            {
+                "Blank cells, missing columns, unknown rule status or action and FortiOS IPv6 addresses are reviewed; the checks that need them show Needs evidence instead of passing, and an A or B grade needs at least 70% evidence confidence.",
+                "Shadowing respects PAN-OS rule types, IPv6 and negation, and large rulebases review several times faster. Hit counters never cross a vsys or VDOM.",
+                "Imports skip and list unreadable rows, handle title rows, merged cells and UTF-16 files, and explain every problem in a notice bar. Add hit counters and Reload are new.",
+                "One side navigation with a start page; Settings is gone (the title bar theme button cycles Dark, Light and System) and device checks sit on Compliance.",
+                "The updater checks the address it downloads; Excel exports never fail on long fields and CSV exports open correctly in Excel."
+            }));
+
+        ChangelogHistory.Add(new ChangelogEntryItem(
             "v2.1.0",
             "2026-12-10",
             "Fluent desktop refresh, System / Dark / Light themes, automatic DPI scaling, and verified in-app updates",

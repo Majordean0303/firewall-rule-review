@@ -58,13 +58,14 @@ public static class PanosParser
     {
         foreach (var line in raw.Split('\n'))
         {
-            var match = Regex.Match(line.Trim(), @"^(.*?)\s+(vsys\d+|shared|-)\s+(\d+)\s+(.*)$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
+            // Some PAN-OS versions print no vsys column; the scope is then unknown ("-").
+            var match = Regex.Match(line.Trim(), @"^(.*?)\s+(?:(vsys\d+|shared|-)\s+)?(\d+)\s+(.*)$", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
             if (!match.Success)
                 continue;
             var name = match.Groups[1].Value.Trim().Trim('"', '\'');
             var remainder = match.Groups[4].Value.Trim();
             var date = Regex.Match(remainder, @"^([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})");
-            yield return (match.Groups[2].Value, name, match.Groups[3].Value, remainder.StartsWith('-') ? "none" : date.Success ? date.Groups[1].Value : remainder[..Math.Min(24, remainder.Length)].Trim());
+            yield return (match.Groups[2].Success ? match.Groups[2].Value : "-", name, match.Groups[3].Value, remainder.StartsWith('-') ? "none" : date.Success ? date.Groups[1].Value : remainder[..Math.Min(24, remainder.Length)].Trim());
         }
     }
 
@@ -190,6 +191,12 @@ public static class PanosParser
                 ["Negate Destination"] = Get(data, "negate-destination", "no"),
                 ["Schedule"] = Get(data, "schedule", "none"),
                 ["Source User"] = Get(data, "source-user", "any"),
+                // Shadow context: an interzone rule never matches intrazone traffic, and HIP or device constraints narrow a rule.
+                ["Rule Type"] = Get(data, "rule-type", "universal"),
+                ["Source HIP"] = Get(data, "source-hip", "any"),
+                ["Destination HIP"] = Get(data, "destination-hip", "any"),
+                ["Source Device"] = Get(data, "source-device", "any"),
+                ["Destination Device"] = Get(data, "destination-device", "any"),
                 ["Source Zone"] = Get(data, "from", "any"),
                 ["Source Address"] = Get(data, "source", "any"),
                 ["Destination Zone"] = Get(data, "to", "any"),

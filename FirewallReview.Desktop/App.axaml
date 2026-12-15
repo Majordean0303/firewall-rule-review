@@ -19,6 +19,12 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
+            <!-- A selected row is a light accent tint, so the coloured status and severity badges in it stay readable -->
+            <x:Double x:Key="DataGridRowSelectedBackgroundOpacity">0.22</x:Double>
+            <x:Double x:Key="DataGridRowSelectedHoveredBackgroundOpacity">0.28</x:Double>
+            <x:Double x:Key="DataGridRowSelectedUnfocusedBackgroundOpacity">0.16</x:Double>
+            <x:Double x:Key="DataGridRowSelectedHoveredUnfocusedBackgroundOpacity">0.22</x:Double>
+
             <FontFamily x:Key="ContentControlThemeFontFamily">Segoe UI Variable Text, Inter, avares://Avalonia.Fonts.Inter/Assets#Inter, Segoe UI, -apple-system, BlinkMacSystemFont, Roboto, sans-serif</FontFamily>
             <FontFamily x:Key="MonospaceFontFamily">Cascadia Code, Consolas, Fira Code, Menlo, monospace</FontFamily>
             <x:Double x:Key="ContentDialogMaxWidth">860</x:Double>
@@ -108,7 +114,7 @@
             <Setter Property="CanUserResizeColumns" Value="True"/>
             <Setter Property="CanUserSortColumns" Value="True"/>
             <Setter Property="HeadersVisibility" Value="Column"/>
-            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="CornerRadius" Value="6"/>
         </Style>
 
@@ -134,13 +140,16 @@
         </Style>
 
         <Style Selector="DataGridCell">
-            <Setter Property="Padding" Value="6,4"/>
+            <!-- Same left inset as the column header (8) so cell text lines up under its heading -->
+            <Setter Property="Padding" Value="8,4"/>
             <Setter Property="VerticalAlignment" Value="Stretch"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}"/>
         </Style>
 
         <Style Selector="DataGridCell TextBlock">
+            <!-- The text column's built-in 12px margin pushed cell text 10px right of its header; the cell padding sets the inset instead -->
+            <Setter Property="Margin" Value="0"/>
             <Setter Property="TextWrapping" Value="NoWrap"/>
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
@@ -176,62 +185,6 @@
         <Style Selector="Button.accent:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource AccentFillColorTertiaryBrush}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}"/>
-        </Style>
-
-        <Style Selector="Button.danger">
-            <Setter Property="Background" Value="#DC2626"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="BorderBrush" Value="#B91C1C"/>
-            <Setter Property="BorderThickness" Value="1"/>
-        </Style>
-        <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#EF4444"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-        </Style>
-
-        <Style Selector="Button.success">
-            <Setter Property="Background" Value="#059669"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="BorderBrush" Value="#047857"/>
-            <Setter Property="BorderThickness" Value="1"/>
-        </Style>
-        <Style Selector="Button.success:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#10B981"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-        </Style>
-
-        <Style Selector="Button.socialLinkedIn">
-            <Setter Property="Background" Value="#0A66C2"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="BorderThickness" Value="0"/>
-        </Style>
-        <Style Selector="Button.socialLinkedIn:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#0D7AE8"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-        </Style>
-
-        <Style Selector="Button.socialGitHub">
-            <Setter Property="Background" Value="#24292F"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-            <Setter Property="BorderThickness" Value="0"/>
-        </Style>
-        <Style Selector="Button.socialGitHub:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#32383F"/>
-            <Setter Property="Foreground" Value="#FFFFFF"/>
-        </Style>
-
-        <!-- Priority Filter Pills -->
-        <Style Selector="ToggleButton.filterP1:checked">
-            <Setter Property="Background" Value="#33EF4444"/>
-            <Setter Property="BorderBrush" Value="#EF4444"/>
-        </Style>
-        <Style Selector="ToggleButton.filterP2:checked">
-            <Setter Property="Background" Value="#33F59E0B"/>
-            <Setter Property="BorderBrush" Value="#F59E0B"/>
-        </Style>
-        <Style Selector="ToggleButton.filterP3:checked">
-            <Setter Property="Background" Value="#333B82F6"/>
-            <Setter Property="BorderBrush" Value="#3B82F6"/>
         </Style>
 
         <Style Selector="Button.quiet">

@@ -34,6 +34,7 @@ public static class FortiConfigParser
         var warnings = new List<string>();
         var dropped = new List<string>();
         int strayClosers = 0;
+        var unclosedQuotes = new List<int>();
         // A policy that loses its "next" (cut-off capture, hand edits) may be missing settings such as
         // "set status disable", so it is left out instead of being reviewed with guessed values.
         void DropIfPolicy(Node node, Node parent)
@@ -79,8 +80,17 @@ public static class FortiConfigParser
             {
                 // Banners, certificates and comments can hold a quoted value across several lines.
                 var text = line;
+                var start = i;
                 while (HasOpenQuote(text) && i + 1 < lines.Length)
                     text += "\n" + lines[++i].TrimEnd('\r');
+                // A quote still open at the end of the file was never closed: it would swallow every policy after it.
+                // Keep only its own line and go on parsing from the next one.
+                if (HasOpenQuote(text))
+                {
+                    unclosedQuotes.Add(start + 1);
+                    i = start;
+                    text = line + "\"";
+                }
                 var parts = text[4..].Split(' ', 2);
                 if (parts.Length == 2)
                     stack.Peek().Values[parts[0]] = Value(parts[1]);
@@ -98,6 +108,8 @@ public static class FortiConfigParser
                 DropIfPolicy(closing, stack.Peek());
             }
         }
+        if (unclosedQuotes.Count > 0)
+            warnings.Add($"Line(s) {string.Join(", ", unclosedQuotes.Take(8))} open a quoted value that is never closed; only that line was read for it. Check those settings in the original capture.");
         if (strayClosers > 0)
             warnings.Add($"{strayClosers} 'next' or 'end' line(s) did not match an open section. Check that the capture was not edited by hand or mixed with other output.");
         if (dropped.Count > 0)
@@ -158,6 +170,16 @@ public static class FortiConfigParser
                     var profiles = new[] { "av-profile", "webfilter-profile", "ips-sensor", "application-list", "ssl-ssh-profile", "profile-group" }
                         .Where(policy.Values.ContainsKey).Select(k => policy.Get(k)).ToArray();
                     var inspection = policy.Get("utm-status") == "disable" ? "none" : profiles.Length > 0 ? string.Join(", ", profiles) : "unknown";
+                    // FortiOS 7 keeps IPv6 addresses (srcaddr6/dstaddr6) and user groups apart from srcaddr/users. Both widen what the
+                    // policy matches, so the broad-access checks read the combined members; the IPv6 fields also stay separate so a
+                    // shadow check never treats an IPv4-only rule as covering IPv6 traffic.
+                    string Combined(params string[] keys)
+                    {
+                        var members = keys.Where(policy.Values.ContainsKey)
+                            .SelectMany(k => policy.Get(k).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        return members.Count > 0 ? string.Join(", ", members) : "unknown";
+                    }
                     rules.Add(new(rules.Count + 1, new(StringComparer.OrdinalIgnoreCase)
                     {
                         ["Policy"] = policy.Name,
@@ -167,10 +189,12 @@ public static class FortiConfigParser
                         ["Action"] = policy.Get("action", "deny"),
                         ["From"] = policy.Get("srcintf"),
                         ["To"] = policy.Get("dstintf"),
-                        ["Source"] = policy.Get("srcaddr"),
-                        ["Destination"] = policy.Get("dstaddr"),
-                        ["Source User"] = policy.Get("users", policy.Get("groups", "any")),
-                        ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "service-negate" }.Any(k => policy.Get(k) == "enable") ? "yes" : "no",
+                        ["Source"] = Combined("srcaddr", "srcaddr6"),
+                        ["Destination"] = Combined("dstaddr", "dstaddr6"),
+                        ["Source Address6"] = policy.Get("srcaddr6", ""),
+                        ["Destination Address6"] = policy.Get("dstaddr6", ""),
+                        ["Source User"] = policy.Values.ContainsKey("users") || policy.Values.ContainsKey("groups") ? Combined("users", "groups") : "any",
+                        ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate" }.Any(k => policy.Get(k) == "enable") ? "yes" : "no",
                         ["Service"] = policy.Get("service"),
                         ["Schedule"] = policy.Get("schedule"),
                         ["Negate Source"] = policy.Get("srcaddr-negate", "no") == "enable" ? "yes" : "no",

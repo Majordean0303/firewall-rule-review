@@ -46,11 +46,11 @@
                         <TextBlock Text="Reload" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
-                <Button Classes="accent" Click="OpenPolicies" IsEnabled="{Binding !IsBusy}" Cursor="Hand"
+                <Button Classes="accent" Click="OpenPolicies" IsEnabled="{Binding !IsBusy}" IsVisible="{Binding !ShowEmptyState}" Cursor="Hand"
                         ToolTip.Tip="Open a policy export or configuration (Ctrl+O). You can also drop a file anywhere on this page.">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <ui:SymbolIcon Symbol="Folder" FontSize="14"/>
-                        <TextBlock Text="Open evidence…" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBlock Text="Open evidence…" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Button>
             </WrapPanel>
@@ -173,11 +173,11 @@
                             <TextBox Grid.Column="1" Margin="8,0" Watermark="Search rule fields" Text="{Binding Search}" AutomationProperties.Name="Search rule fields"/>
                             <Button Grid.Column="2" Content="Add hit counters…" Click="AddHitCounters" IsVisible="{Binding CanAddHitCounters}" Margin="0,0,8,0"
                                     ToolTip.Tip="Some rules have no hit counter. Add counters from a policy list export or PAN-OS 'show rule-hit-count' output."/>
-                            <Button Grid.Column="3" Content="Export view…" Click="ExportCategoryCsv" IsEnabled="{Binding HasReport}" ToolTip.Tip="Save the rules in this view as CSV"/>
+                            <Button Grid.Column="3" Content="Export view…" Click="ExportCategoryCsv" IsEnabled="{Binding CanExport}" ToolTip.Tip="Save the rules in this view as CSV"/>
                         </Grid>
                         <Border Grid.Row="1" Classes="card" Padding="12,6" Margin="0,0,0,8" IsVisible="{Binding HasFocus}">
                             <Grid ColumnDefinitions="Auto,*,Auto">
-                                <ui:SymbolIcon Symbol="Filter" FontSize="14" Margin="0,0,8,0" Foreground="{DynamicResource AccentFillColorDefaultBrush}"/>
+                                <ui:SymbolIcon Symbol="Filter" FontSize="14" Margin="0,0,8,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                 <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                                     <Run Text="Showing rules for "/><Run Text="{Binding FocusLabel}" FontWeight="SemiBold"/>
                                 </TextBlock>
@@ -199,89 +199,58 @@
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="Action" Binding="{Binding Action}" Width="96"/>
+                                <DataGridTextColumn Header="Hits" Binding="{Binding Hits}" Width="88"/>
                                 <DataGridTextColumn Header="Source" Binding="{Binding Source}" Width="140"/>
                                 <DataGridTextColumn Header="Destination" Binding="{Binding Destination}" Width="140"/>
                                 <DataGridTextColumn Header="Service" Binding="{Binding Service}" Width="112"/>
-                                <DataGridTextColumn Header="Hits" Binding="{Binding Hits}" Width="88"/>
                             </DataGrid.Columns>
                         </DataGrid>
                         <TextBlock Grid.Row="2" Text="{Binding RuleEmptyMessage}" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Classes="secondary"/>
                         <TextBlock Grid.Row="3" Classes="secondary" Margin="0,8,0,0" Text="{Binding RuleCountText}"/>
                     </Grid>
                     <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="Transparent"/>
-                    <TabControl Grid.Column="2">
-                        <TabItem Header="Selected rule">
-                            <Border Classes="inspectionCard" Margin="0,8,0,0">
-                                <Grid RowDefinitions="Auto,*,Auto">
-                                    <TextBlock Text="{Binding SelectedRule.Name, TargetNullValue='Select a rule'}" Classes="sectionTitle" TextWrapping="Wrap"/>
-                                    <ScrollViewer Grid.Row="1" Margin="0,12" HorizontalScrollBarVisibility="Disabled">
-                                        <StackPanel Spacing="8" IsVisible="{Binding HasSelectedRule}">
-                                            <TextBlock Classes="sectionTitle" Text="Findings"/>
-                                            <ItemsControl ItemsSource="{Binding SelectedRule.FindingItems}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="vm:FindingItem">
-                                                        <StackPanel Spacing="3" Margin="0,0,0,10">
-                                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                <Border Background="{Binding BadgeBackground}" CornerRadius="4" Padding="8,2" VerticalAlignment="Top">
-                                                                    <TextBlock Classes="badge" Text="{Binding Severity}" Foreground="{Binding BadgeForeground}"/>
-                                                                </Border>
-                                                            </StackPanel>
-                                                            <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                                            <SelectableTextBlock Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                                        </StackPanel>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                            <Button Content="{Binding SelectedRule.CoveringRuleText}" Command="{Binding GoToCoveringRuleCommand}"
-                                                    IsVisible="{Binding SelectedRule.HasCoveringRule, FallbackValue=False}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
-                                            <TextBlock Classes="sectionTitle" Text="Captured fields"/>
-                                            <ItemsControl ItemsSource="{Binding SelectedRule.Rule.Fields}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid ColumnDefinitions="2*,3*" Margin="0,4">
-                                                            <TextBlock Classes="secondary" Text="{Binding Key}" TextWrapping="Wrap"/>
-                                                            <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </StackPanel>
-                                    </ScrollViewer>
-                                    <Button Grid.Row="2" Content="Copy evidence" Click="CopyRuleEvidence" IsEnabled="{Binding HasSelectedRule}" HorizontalAlignment="Left"/>
-                                </Grid>
-                            </Border>
-                        </TabItem>
-                        <TabItem Header="Device checks">
-                            <Grid RowDefinitions="Auto,*" Margin="0,8,0,0">
-                                <Border Grid.Row="0" Classes="card" Padding="12,10" Margin="0,0,0,8">
-                                    <StackPanel Spacing="4">
-                                        <TextBlock Text="Device control-plane telemetry (NIST SP 800-41)" FontWeight="Medium" FontSize="12"/>
-                                        <TextBlock Text="{Binding ConfigurationEvidence}" TextWrapping="Wrap" FontFamily="{DynamicResource MonospaceFontFamily}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                    </StackPanel>
-                                </Border>
-                                <DataGrid Grid.Row="1" ItemsSource="{Binding Benchmarks}" AutoGenerateColumns="False" IsReadOnly="True">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Control" Binding="{Binding Desc}" Width="2*"/>
-                                        <DataGridTemplateColumn Header="Status" Width="96">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <Border Background="{Binding StatusBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                                        <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
+                    <Border Grid.Column="2" Classes="inspectionCard">
+                        <Grid RowDefinitions="Auto,*,Auto">
+                            <TextBlock Text="{Binding SelectedRule.Name, TargetNullValue='Select a rule'}" Classes="sectionTitle" TextWrapping="Wrap"/>
+                            <ScrollViewer Grid.Row="1" Margin="0,12" HorizontalScrollBarVisibility="Disabled">
+                                <StackPanel Spacing="8" IsVisible="{Binding HasSelectedRule}">
+                                    <TextBlock Classes="sectionTitle" Text="Findings"/>
+                                    <ItemsControl ItemsSource="{Binding SelectedRule.FindingItems}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:FindingItem">
+                                                <StackPanel Spacing="4" Margin="0,0,0,12">
+                                                    <Border Background="{Binding BadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left">
+                                                        <TextBlock Classes="badge" Text="{Binding Severity}" Foreground="{Binding BadgeForeground}"/>
                                                     </Border>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTextColumn Header="Captured value" Binding="{Binding Value}" Width="1.5*"/>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </Grid>
-                        </TabItem>
-                    </TabControl>
+                                                    <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                    <SelectableTextBlock Text="{Binding Detail}" TextWrapping="Wrap" IsVisible="{Binding HasDetail}" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                    <Button Content="{Binding SelectedRule.CoveringRuleText}" Command="{Binding GoToCoveringRuleCommand}"
+                                            IsVisible="{Binding SelectedRule.HasCoveringRule, FallbackValue=False}" HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                                    <TextBlock Classes="sectionTitle" Text="Captured fields"/>
+                                    <ItemsControl ItemsSource="{Binding SelectedRule.Rule.Fields}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid ColumnDefinitions="2*,3*" Margin="0,4">
+                                                    <TextBlock Classes="secondary" Text="{Binding Key}" TextWrapping="Wrap"/>
+                                                    <SelectableTextBlock Grid.Column="1" Text="{Binding Value}" TextWrapping="Wrap"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
+                            <Button Grid.Row="2" Content="Copy evidence" Click="CopyRuleEvidence" IsEnabled="{Binding HasSelectedRule}" HorizontalAlignment="Left"/>
+                        </Grid>
+                    </Border>
                 </Grid>
             </TabItem>
 
             <TabItem Header="Compliance">
-                <Grid RowDefinitions="Auto,Auto,Auto,*">
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto,*">
                     <Border Grid.Row="0" Classes="card" Padding="12,8" Margin="0,0,0,8">
                         <StackPanel Spacing="2">
                             <TextBlock Text="{Binding AuditSummary}" FontWeight="Medium" FontSize="13"/>
@@ -297,7 +266,7 @@
                     <Expander Grid.Row="2" Header="Framework totals" HorizontalAlignment="Stretch" Margin="0,0,0,8">
                         <DataGrid Height="132" ItemsSource="{Binding FrameworkSummaries}" IsReadOnly="True" AutoGenerateColumns="False" Margin="0,4,0,4">
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="Standard / Framework" Binding="{Binding Framework}" Width="*"/>
+                                <DataGridTextColumn Header="Framework" Binding="{Binding Framework}" Width="*"/>
                                 <DataGridTextColumn Header="Findings" Binding="{Binding Findings}" Width="92"/>
                                 <DataGridTextColumn Header="No finding" Binding="{Binding NoFinding}" Width="100"/>
                                 <DataGridTextColumn Header="Needs evidence" Binding="{Binding NeedsEvidence}" Width="120"/>
@@ -306,7 +275,34 @@
                         </DataGrid>
                     </Expander>
 
-                    <Grid Grid.Row="3" ColumnDefinitions="3*,8,2*">
+                    <!-- Device configuration checks (CIS / NIST SP 800-41) are device-wide, so they sit with compliance, not in the rule inspector -->
+                    <Expander Grid.Row="3" Header="Device configuration checks" HorizontalAlignment="Stretch" Margin="0,0,0,8">
+                        <Grid RowDefinitions="Auto,Auto" Margin="0,4,0,4">
+                            <Border Grid.Row="0" Classes="card" Padding="12,10" Margin="0,0,0,8">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Device control-plane telemetry (NIST SP 800-41)" FontWeight="Medium" FontSize="12"/>
+                                    <TextBlock Text="{Binding ConfigurationEvidence}" TextWrapping="Wrap" FontFamily="{DynamicResource MonospaceFontFamily}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                </StackPanel>
+                            </Border>
+                            <DataGrid Grid.Row="1" MaxHeight="220" ItemsSource="{Binding Benchmarks}" AutoGenerateColumns="False" IsReadOnly="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Control" Binding="{Binding Desc}" Width="2*"/>
+                                    <DataGridTemplateColumn Header="Status" Width="96">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{Binding StatusBadgeBackground}" CornerRadius="4" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Status}" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBadgeForeground}"/>
+                                                </Border>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                    <DataGridTextColumn Header="Captured value" Binding="{Binding Value}" Width="1.5*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                    </Expander>
+
+                    <Grid Grid.Row="4" ColumnDefinitions="3*,8,2*">
                         <DataGrid Grid.Column="0" ItemsSource="{Binding ComplianceRows}" SelectedItem="{Binding SelectedAudit}" IsReadOnly="True" AutoGenerateColumns="False">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Technical check" Binding="{Binding Title}" Width="240"/>
@@ -332,7 +328,7 @@
                                         <TextBlock Classes="secondary" TextWrapping="Wrap">
                                             <Run Text="{Binding SelectedAudit.Framework}"/><Run Text=" · "/><Run Text="{Binding SelectedAudit.Reference}"/>
                                         </TextBlock>
-                                        <TextBlock Text="{Binding SelectedAudit.Title, TargetNullValue='Select a check'}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding SelectedAudit.Title, TargetNullValue='Select a check'}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
                                         <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !!SelectedAudit}">
                                             <Border Background="{Binding SelectedAudit.StatusBadgeBackground}" CornerRadius="4" Padding="8,2">
                                                 <TextBlock Classes="badge" Text="{Binding SelectedAudit.Status}" Foreground="{Binding SelectedAudit.StatusBadgeForeground}"/>
@@ -438,11 +434,15 @@
                                 <ScrollViewer Grid.Row="0" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel Spacing="6" Margin="0,0,8,0">
                                         <TextBlock Text="{Binding SelectedAlert.Category}" Classes="secondary"/>
-                                        <TextBlock Text="{Binding SelectedAlert.Title, TargetNullValue='Select an alert'}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <TextBlock Text="{Binding SelectedAlert.Id}" Classes="secondary"/>
-                                            <TextBlock Text="{Binding SelectedAlert.Severity}" Classes="secondary"/>
-                                            <TextBlock Text="{Binding SelectedAlert.Status}" Classes="secondary"/>
+                                        <TextBlock Text="{Binding SelectedAlert.Title, TargetNullValue='Select an alert'}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding !!SelectedAlert}">
+                                            <Border Background="{Binding SelectedAlert.StatusBadgeBackground}" CornerRadius="4" Padding="8,2">
+                                                <TextBlock Classes="badge" Text="{Binding SelectedAlert.Status}" Foreground="{Binding SelectedAlert.StatusBadgeForeground}"/>
+                                            </Border>
+                                            <Border Background="{Binding SelectedAlert.SeverityBadgeBackground}" CornerRadius="4" Padding="8,2">
+                                                <TextBlock Classes="badge" Text="{Binding SelectedAlert.Severity}" Foreground="{Binding SelectedAlert.SeverityBadgeForeground}"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding SelectedAlert.Id}" Classes="secondary" VerticalAlignment="Center"/>
                                         </StackPanel>
                                         <StackPanel Spacing="4" IsVisible="{Binding !!SelectedAlert}">
                                             <TextBlock Text="Observation" Margin="0,8,0,0" FontWeight="SemiBold"/>
@@ -473,37 +473,37 @@
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Spacing="8">
                             <TextBlock Classes="sectionTitle" Text="Export report"/>
-                            <Button Classes="export" Click="ExportPdf" IsEnabled="{Binding HasReport}">
+                            <Button Classes="export" Click="ExportPdf" IsEnabled="{Binding CanExport}">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="PDF summary" FontWeight="SemiBold"/>
                                     <TextBlock Classes="secondary" Text="Scorecard, alerts, framework totals, priority rules and coverage." TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Button>
-                            <Button Classes="export" Click="ExportWord" IsEnabled="{Binding HasReport}">
+                            <Button Classes="export" Click="ExportWord" IsEnabled="{Binding CanExport}">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Editable Word report" FontWeight="SemiBold"/>
                                     <TextBlock Classes="secondary" Text="Findings, supporting evidence, collection guidance and coverage notes." TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Button>
-                            <Button Classes="export" Click="ExportExcel" IsEnabled="{Binding HasReport}">
+                            <Button Classes="export" Click="ExportExcel" IsEnabled="{Binding CanExport}">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Excel workbook" FontWeight="SemiBold"/>
                                     <TextBlock Classes="secondary" Text="Full rule inventory, category sheets and review evidence." TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Button>
-                            <Button Classes="export" Click="ExportMarkdown" IsEnabled="{Binding HasReport}">
+                            <Button Classes="export" Click="ExportMarkdown" IsEnabled="{Binding CanExport}">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Markdown" FontWeight="SemiBold"/>
                                     <TextBlock Classes="secondary" Text="Editable text of the technical report." TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Button>
-                            <Button Classes="export" Click="ExportJson" IsEnabled="{Binding HasReport}">
+                            <Button Classes="export" Click="ExportJson" IsEnabled="{Binding CanExport}">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="JSON" FontWeight="SemiBold"/>
                                     <TextBlock Classes="secondary" Text="Structured analysis results for further processing." TextWrapping="Wrap"/>
                                 </StackPanel>
                             </Button>
-                            <Button Classes="export" Click="ExportCategoryCsv" IsEnabled="{Binding HasReport}">
+                            <Button Classes="export" Click="ExportCategoryCsv" IsEnabled="{Binding CanExport}">
                                 <StackPanel Spacing="2">
                                     <TextBlock Text="Filtered CSV" FontWeight="SemiBold"/>
                                     <TextBlock Classes="secondary" Text="Rules matching the current category and search." TextWrapping="Wrap"/>

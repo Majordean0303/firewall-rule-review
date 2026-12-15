@@ -79,7 +79,7 @@ public sealed class UpdateService : IUpdateService
             return plusIdx >= 0 ? info[..plusIdx] : info;
         }
         var ver = asm.GetName().Version;
-        return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "2.1.0";
+        return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "2.2.0";
     }
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(string? customManifestUrlOrPath = null, CancellationToken cancellationToken = default)
@@ -103,8 +103,9 @@ public sealed class UpdateService : IUpdateService
                     return UpdateCheckResult.Failed(CurrentVersion, "Update manifest URL must use HTTPS.");
 
                 using var resp = await Http.GetAsync(uri, cancellationToken);
+                // No manifest means the check could not be made; saying "up to date" would hide a broken release.
                 if (resp.StatusCode == HttpStatusCode.NotFound)
-                    return UpdateCheckResult.UpToDate(CurrentVersion, CurrentVersion, ReleasesBaseUrl, isOfficial);
+                    return UpdateCheckResult.Failed(CurrentVersion, "No update information was found for the latest release. Check the releases page for a newer version.");
 
                 resp.EnsureSuccessStatusCode();
                 json = await resp.Content.ReadAsStringAsync(cancellationToken);
@@ -136,8 +137,14 @@ public sealed class UpdateService : IUpdateService
         if (!Uri.TryCreate(dl, UriKind.Absolute, out var dlUri) || dlUri.Scheme != Uri.UriSchemeHttps)
             return UpdateCheckResult.Failed(currentVersion, "Download URL must use HTTPS.");
 
-        if (enforceOfficialSource && !dl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+        // Check the URL that will actually be fetched: a raw prefix match let "releases/download/../../other/repo" through.
+        if (enforceOfficialSource && (!dl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase)
+            || !dlUri.AbsoluteUri.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase)
+            || dl.Contains("..", StringComparison.Ordinal) || dl.Contains("%2e", StringComparison.OrdinalIgnoreCase)))
             return UpdateCheckResult.Failed(currentVersion, "Download URL rejected: outside official repository releases.");
+
+        if (!Path.GetExtension(dlUri.AbsolutePath).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            return UpdateCheckResult.Failed(currentVersion, "Download URL rejected: the update must be a Windows installer (.exe).");
 
         var sha = (manifest.Sha256 ?? "").Trim().ToLowerInvariant();
         if (sha.Length != 64 || !IsHex(sha))
@@ -192,6 +199,8 @@ public sealed class UpdateService : IUpdateService
                 {
                     await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     received += read;
+                    if (update.ExpectedSizeBytes is > 0 and var expected && received > expected)
+                        throw new InvalidDataException("The download is larger than the release manifest states, so it was stopped.");
                     if (total > 0)
                         progress?.Report(Math.Clamp((double)received / total * 100.0, 0, 100));
                 }

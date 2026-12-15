@@ -63,6 +63,10 @@ public class UpdaterTests
     [InlineData("http://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v9.9.9/x.exe")]
     [InlineData("https://example.com/releases/download/v9.9.9/x.exe")]
     [InlineData("https://github.com/SomeoneElse/Firewall-Rule-Review/releases/download/v9.9.9/x.exe")]
+    // 2026-12-15 review: dot segments escaped the repository prefix, and any extension was accepted.
+    [InlineData("https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/../../../../attacker/evil/releases/download/v1/evil.exe")]
+    [InlineData("https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/%2e%2e/%2e%2e/%2e%2e/%2e%2e/attacker/evil/releases/download/v1/evil.exe")]
+    [InlineData("https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v9.9.9/setup.bat")]
     public void Download_outside_the_official_https_origin_is_rejected(string url)
     {
         var result = UpdateService.EvaluateManifest(Manifest("9.9.9", url), "2.1.0", true);
@@ -130,19 +134,31 @@ public class ThemeAndScaleTests
     }
 
     [AvaloniaFact]
-    public void Title_bar_theme_toggle_follows_the_app_theme()
+    public void Title_bar_theme_toggle_cycles_dark_light_and_system()
     {
+        // Settings is gone, so the title-bar toggle must reach all three themes, System included.
         var state = new AppState();
         var model = new FirewallReview.Desktop.MainViewModel(state, new UpdateService(), new NavigationService());
 
-        state.SetTheme(2);
+        state.SetTheme(1);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-        Assert.Equal("Light Mode", model.ThemeButtonText);
+        Assert.Equal("Dark", model.ThemeButtonText);
+
+        model.ToggleThemeCommand.Execute(null);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(2, state.CurrentThemeIndex);
+        Assert.Equal("Light", model.ThemeButtonText);
+
+        model.ToggleThemeCommand.Execute(null);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, state.CurrentThemeIndex);
+        Assert.Equal(ThemeVariant.Default, Application.Current!.RequestedThemeVariant);
+        Assert.EndsWith("(System)", model.ThemeButtonText);
 
         model.ToggleThemeCommand.Execute(null);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Assert.Equal(1, state.CurrentThemeIndex);
-        Assert.Equal("Dark Mode", model.ThemeButtonText);
+        Assert.Equal("Dark", model.ThemeButtonText);
     }
 
     [Theory]

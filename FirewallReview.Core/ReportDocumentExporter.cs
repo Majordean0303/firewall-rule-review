@@ -504,7 +504,7 @@ public static class ReportDocumentExporter
             token.ThrowIfCancellationRequested();
             sb.AppendLine(string.Join(",", headers.Select(h => EscapeCsv(r.Get(h)))));
         }
-        await AtomicFile.WriteAsync(path, sb.ToString(), token);
+        await AtomicFile.WriteAsync(path, sb.ToString(), new UTF8Encoding(true), token);
     }
 
     private static string EscapeCsv(string value)
@@ -531,7 +531,8 @@ public static class ReportDocumentExporter
             p.Append(WordRun(text, monospace: true));
             return p;
         }
-        foreach (var segment in Regex.Split(text, @"(\*\*[^*]+\*\*|`[^`]*`|\*[^*]+\*)"))
+        // Italic needs a word character right inside the asterisks, so rule names like allow-*-web keep their asterisks.
+        foreach (var segment in Regex.Split(text, @"(\*\*[^*]+\*\*|`[^`]*`|(?<![\w*-])\*(?=\w)[^*]+(?<=\w)\*(?![\w*-]))"))
         {
             if (segment.StartsWith("**") && segment.EndsWith("**") && segment.Length > 4)
                 p.Append(WordRun(segment[2..^2], bold: true));

@@ -143,13 +143,13 @@ public partial class MainViewModel : UiOperation
         {
             _isDark = false;
             ThemeSymbol = Symbol.Highlight;
-            ThemeButtonText = "Light Mode";
+            ThemeButtonText = "Light";
         }
         else if (themeIndex == 1)
         {
             _isDark = true;
             ThemeSymbol = Symbol.DarkTheme;
-            ThemeButtonText = "Dark Mode";
+            ThemeButtonText = "Dark";
         }
         else
         {
@@ -168,11 +168,8 @@ public partial class MainViewModel : UiOperation
     }
 
     [RelayCommand]
-    private void ToggleTheme()
-    {
-        int newTheme = _isDark ? 2 : 1;
-        _appState.SetTheme(newTheme);
-    }
+    // Dark → Light → System → Dark: with the Settings page gone, the toggle is the only way back to following Windows.
+    private void ToggleTheme() => _appState.CycleTheme();
 
     public void StartBackgroundUpdateCheck()
     {
@@ -301,7 +298,11 @@ public partial class MainViewModel : UiOperation
     [RelayCommand] private void ZoomOut() => _appState.StepUiScale(false);
     [RelayCommand] private void ResetZoom() => _appState.SetUiScale(0);
 
+    private static string Plural(int count, string noun) => $"{count} {noun}{(count == 1 ? "" : "s")}";
+
     public bool HasReport => _result is not null;
+    // Exports run as a UI operation; while a review is loading they would be refused without a word, so the buttons wait.
+    public bool CanExport => HasReport && !IsBusy;
 
     // ---- Notice bar: import results, failures and saved reports ------------------------
 
@@ -331,6 +332,7 @@ public partial class MainViewModel : UiOperation
 
     protected override void OnBusyChanged()
     {
+        OnPropertyChanged(nameof(CanExport));
         OnPropertyChanged(nameof(CanReload));
         OnPropertyChanged(nameof(CanAddHitCounters));
     }
@@ -350,7 +352,8 @@ public partial class MainViewModel : UiOperation
     {
         Status = title;
         var message = ex.Message;
-        if (ex is IOException and not FileNotFoundException and not DirectoryNotFoundException && title.StartsWith("Couldn't save", StringComparison.Ordinal))
+        // A file open in Excel is write-locked: replacing it throws UnauthorizedAccessException, not IOException.
+        if (ex is (IOException and not FileNotFoundException and not DirectoryNotFoundException) or UnauthorizedAccessException && title.StartsWith("Couldn't save", StringComparison.Ordinal))
             message += " Close the file if it is open in another program, or save under a different name.";
         if (title.StartsWith("Couldn't open", StringComparison.Ordinal) && _result is not null)
             message += Environment.NewLine + "The previous review is still shown.";
@@ -590,7 +593,7 @@ public partial class MainViewModel : UiOperation
         foreach (var summaryItem in Compliance.Summarize(report.Compliance))
             FrameworkSummaries.Add(summaryItem);
         var unique = report.Compliance.DistinctBy(r => r.Check).ToList();
-        AuditSummary = $"{unique.Count} unique checks mapped to {FrameworkSummaries.Count} frameworks · {unique.Count(r => r.Status == "Finding")} findings · {unique.Count(r => r.Status == "Needs evidence")} need evidence · {unique.Count(r => r.Status == "Manual review")} manual reviews";
+        AuditSummary = $"{unique.Count} unique checks mapped to {FrameworkSummaries.Count} frameworks · {Plural(unique.Count(r => r.Status == "Finding"), "finding")} · {unique.Count(r => r.Status == "Needs evidence")} need evidence · {Plural(unique.Count(r => r.Status == "Manual review"), "manual review")}";
         RefreshCompliance();
 
         OnPropertyChanged(nameof(AlertTypeOptions));
@@ -617,6 +620,7 @@ public partial class MainViewModel : UiOperation
         else
             Category = "Master Sheet";
         OnPropertyChanged(nameof(HasReport));
+        OnPropertyChanged(nameof(CanExport));
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(ShowPages));
         OnPropertyChanged(nameof(Benchmarks));

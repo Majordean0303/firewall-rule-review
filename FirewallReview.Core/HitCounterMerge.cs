@@ -48,7 +48,11 @@ public static class HitCounterMerge
             var counter = Match(rule, counters, pa, byId, keyCounts, clashes);
             if (counter is null)
             {
-                rules.Add(rule);
+                // As the class contract says: a rule the counter file does not cover is unknown, never a stale zero from the export.
+                var unknown = new Dictionary<string, string>(rule.Fields, StringComparer.OrdinalIgnoreCase) { [countField] = "unknown" };
+                if (pa)
+                    unknown.Remove("Rule Usage Rule Usage");
+                rules.Add(rule with { Fields = unknown });
                 continue;
             }
             used.Add(counter);
@@ -90,7 +94,18 @@ public static class HitCounterMerge
         return name;
     }
 
-    private static string Scope(PolicyRule rule, bool pa) => rule.Get(pa ? "Scope" : "VDOM");
+    // PAN-OS captures carry "Scope"; a Palo Alto CSV export names the column VSYS (or Virtual System / Device Group).
+    private static readonly string[] PaloRuleScopeColumns = ["Scope", "VSYS", "Virtual System", "Device Group"];
+
+    private static string Scope(PolicyRule rule, bool pa)
+    {
+        if (!pa)
+            return rule.Get("VDOM");
+        foreach (var column in PaloRuleScopeColumns)
+            if (rule.Get(column) is { Length: > 0 } value && value != "-")
+                return value;
+        return "";
+    }
 
     // FortiOS rules are matched by policy ID when the counter file has one; otherwise by name.
     private static string Key(PolicyRule rule, bool pa, bool byId) =>

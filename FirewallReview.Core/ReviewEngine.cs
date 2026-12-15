@@ -43,7 +43,10 @@ public static class ReviewEngine
         var dstZoneField = pa ? "Destination Zone" : "To";
 
         bool Disabled(PolicyRule r) => pa ? (r.Fields.ContainsKey("Disabled") ? IsDisabledValue(r.Get("Disabled")) : r.Name.EndsWith("_Disabled", StringComparison.OrdinalIgnoreCase)) : (Eq(r.Get("Status"), "disabled") || Eq(r.Get("Status"), "disable"));
-        bool Active(PolicyRule r) => pa ? !Disabled(r) : (Eq(r.Get("Status"), "enabled") || Eq(r.Get("Status"), "enable"));
+        // A FortiOS rule whose status is blank or unrecognised may be live: it is reviewed as active (missing evidence is never a pass)
+        // and still labelled "Unknown status" so the reviewer confirms it on the firewall.
+        bool StatusKnown(PolicyRule r) => pa || Disabled(r) || Eq(r.Get("Status"), "enabled") || Eq(r.Get("Status"), "enable");
+        bool Active(PolicyRule r) => !Disabled(r);
         string Hit(PolicyRule r) => pa ? (r.Fields.ContainsKey("Rule Usage Hit Count") ? r.Get("Rule Usage Hit Count") : r.Get("Rule Usage Rule Usage")) : r.Get("Hit Count");
         bool Zero(PolicyRule r) => Counter(Hit(r)) == 0 || (pa && Eq(Hit(r), "unused"));
         bool Accept(PolicyRule r) => Eq(r.Get("Action"), "allow") || Eq(r.Get("Action"), "accept");
@@ -161,14 +164,15 @@ public static class ReviewEngine
         metrics["medium_risk"] = med.Count;
         metrics["low_risk"] = low.Count;
 
-        var risk = rules.ToDictionary(r => r.Position, r => Disabled(r) ? "Disabled" : !Active(r) ? "Unknown status" : High(r) ? "High" : Medium(r) ? "Medium" : "Low");
+        var risk = rules.ToDictionary(r => r.Position, r => Disabled(r) ? "Disabled" : !StatusKnown(r) ? "Unknown status" : High(r) ? "High" : Medium(r) ? "Medium" : "Low");
 
         var missingCounters = active.Where(r => !Zero(r) && Counter(Hit(r)) is null).ToList();
         var unknown = missingCounters.Count;
         if (unknown > 0)
             notes.Add($"Hit counters missing for {unknown} active rules; these were not labeled zero-hit.");
-        if (active.Count + disabled.Count < rules.Count)
-            notes.Add("Some policies have unrecognized status and were excluded from active-rule metrics.");
+        var unknownStatus = rules.Count(r => !StatusKnown(r));
+        if (unknownStatus > 0)
+            notes.Add($"{unknownStatus} policies have an unrecognized status; they were reviewed as active so their access is not left out. Confirm their status on the firewall.");
         notes.Add("Shadow checks require input in evaluation order within one rulebase. All exported selectors must be covered by one earlier terminal rule. Unresolved groups, absent optional selectors and inherited rule ordering require manual review.");
 
         var bidirSet = bidirRules.Select(r => r.Position).ToHashSet();
@@ -303,10 +307,24 @@ public static class ReviewEngine
         bool AppUrlGap(PolicyRule r) => pa && OpenOrUnknown(r.Get("Application")) && OpenOrUnknown(r.Get("URL Category")) &&
             (Unknown(r.Get("Application")) || Unknown(r.Get("URL Category")));
         bool ServiceOpen(PolicyRule r) => AnyValue(r.Get("Service")) || (pa && Eq(r.Get("Service"), "application-default"));
-        var dstGap = permit.Any(r => AppUrlGap(r) && AnyValue(r.Get(pa ? "Destination Address" : "Destination")));
-        var svcGap = permit.Any(r => AppUrlGap(r) && ServiceOpen(r));
-        var quadGap = permit.Any(r => AppUrlGap(r) && ServiceOpen(r) && AnyValue(r.Get(pa ? "Source Address" : "Source")) && AnyValue(r.Get(pa ? "Destination Address" : "Destination")));
+        var srcField = pa ? "Source Address" : "Source";
+        var dstField = pa ? "Destination Address" : "Destination";
+        // An unknown source, destination or service could be any; a blank or missing cell is a gap, not a narrow rule.
+        bool OpenOrUnknownSelector(string v) => AnyValue(v) || Unknown(v);
+        bool SelectorGap(PolicyRule r) => Unknown(r.Get(srcField)) || Unknown(r.Get(dstField)) || Unknown(r.Get("Service"));
+        var srcGap = permit.Any(r => Unknown(r.Get(srcField)));
+        var dstGap = permit.Any(r => (AppUrlGap(r) && AnyValue(r.Get(dstField))) || Unknown(r.Get(dstField)));
+        var svcGap = permit.Any(r => (AppUrlGap(r) && ServiceOpen(r)) || Unknown(r.Get("Service")));
+        var quadGap = permit.Any(r => OpenOrUnknownSelector(r.Get(srcField)) && OpenOrUnknownSelector(r.Get(dstField))
+            && (ServiceOpen(r) || Unknown(r.Get("Service"))) && (SelectorGap(r) || AppUrlGap(r)));
         var appGap = pa && permit.Any(r => Unknown(r.Get("Application")));
+        var zoneGap = permit.Any(r => Unknown(r.Get(pa ? "Source Zone" : "From")) || Unknown(r.Get(pa ? "Destination Zone" : "To")));
+        var negateGap = pa && permit.Any(r => Unknown(r.Get("Negate Source")) || Unknown(r.Get("Negate Destination")));
+        // A rule with an unknown selector cannot be checked for shadowing, so a clean result would be a guess.
+        string[] shadowSelectors = pa
+            ? ["Source Zone", "Source Address", "Destination Zone", "Destination Address", "Application", "Service", "URL Category"]
+            : ["From", "Source", "To", "Destination", "Service"];
+        var shadowGap = active.Any(r => shadowSelectors.Any(c => Unknown(r.Get(c))));
 
         var alerts = new List<SecurityAlert>();
         void AddRuleAlert(string id, string severity, string category, string title, List<PolicyRule> flagged, string observation, string impact, string recommendation, string cli, string dataPoints, bool needsEvidence = false)
@@ -333,7 +351,8 @@ public static class ReviewEngine
             "Source address alone does not limit which clients can match the rule.",
             "Compare the allowed source range with the approved client networks and user constraints.",
             pa ? "set cli config-output-format default -> configure -> show rulebase security" : "show full-configuration firewall policy",
-            pa ? "Source Address, Action" : "Source (srcaddr), Action");
+            pa ? "Source Address, Action" : "Source (srcaddr), Action",
+            srcGap);
 
         var dstAny = report.Tables["Destination Any Rules"];
         AddRuleAlert("ALT-NET-003", "High", "Access scope", "Any destination address", dstAny,
@@ -377,7 +396,8 @@ public static class ReviewEngine
             "The rule can match additional traffic as interfaces or zone memberships change.",
             "Confirm which ingress and egress zones the application needs.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            pa ? "Source Zone, Destination Zone" : "From (srcintf), To (dstintf)");
+            pa ? "Source Zone, Destination Zone" : "From (srcintf), To (dstintf)",
+            zoneGap);
 
         var negated = report.Tables["Negated Rules"];
         AddRuleAlert("ALT-NET-008", "High", "Access scope", "Negated address match", negated,
@@ -385,7 +405,8 @@ public static class ReviewEngine
             "Excluding an address object can leave a broader matching set than listing the intended networks.",
             "Check the excluded members and the other selectors against the intended traffic.",
             pa ? "configure -> show rulebase security" : "show full-configuration firewall policy",
-            "Negate Source (srcaddr-negate), Negate Destination (dstaddr-negate)");
+            "Negate Source (srcaddr-negate), Negate Destination (dstaddr-negate)",
+            negateGap);
 
         var profNone = report.Tables["Profile None"];
         var profUnknown = permit.Any(r => Eq(r.Get(pa ? "Profile" : "Security Profiles"), "unknown"));
@@ -412,7 +433,8 @@ public static class ReviewEngine
             "The exported selectors may permit applications beyond the intended set.",
             "Review the allowed applications, service objects and any application-control profile.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Application, Service");
+            "Application, Service",
+            appGap);
 
         var shadow = report.Tables["Shadowed Rules"];
         AddRuleAlert("ALT-HYG-001", "Medium", "Rule lifecycle", "Possible rule shadowing", shadow,
@@ -420,7 +442,8 @@ public static class ReviewEngine
             "An earlier match can change the effective action or prevent a later rule from matching.",
             "Verify the rulebase scope, evaluation order and resolved objects on the target firewall.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Evaluation order, Zones, Source, Destination, Service, Application, Action");
+            "Evaluation order, Zones, Source, Destination, Service, Application, Action",
+            shadowGap);
 
         var bidir = report.Tables["Bi-Directional Duplicates"];
         AddRuleAlert("ALT-HYG-002", "Medium", "Rule lifecycle", "Zero-hit reverse-direction candidate", bidir,
@@ -455,7 +478,8 @@ public static class ReviewEngine
             "A broad prefix may include networks outside the intended scope.",
             "Confirm the address family, prefix and intended networks with the rule owner.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
-            "Source Address, Destination Address CIDR prefixes");
+            "Source Address, Destination Address CIDR prefixes",
+            permit.Any(r => Unknown(r.Get(srcField)) || Unknown(r.Get(dstField))));
 
         var logsNone = report.Tables["Logs None"];
         var logsUnknown = active.Any(r => Eq(r.Get(pa ? "Options" : "Log"), "unknown"));
@@ -679,11 +703,11 @@ public static class ReviewEngine
         string[] required = paloAlto
             ? ["Source Zone", "Source Address", "Destination Zone", "Destination Address", "Application", "Service", "URL Category"]
             : ["From", "Source", "To", "Destination", "Service"];
-        string[] optional = ["Source User", "User", "Schedule", "Source HIP", "Destination HIP", "Target", "Rule Type", "VDOM", "Device Group", "Rulebase", "VSYS"];
+        string[] optional = ["Source User", "User", "Schedule", "Source HIP", "Destination HIP", "Source Device", "Destination Device", "Target", "Rule Type", "VDOM", "Device Group", "Rulebase", "VSYS", "Source Address6", "Destination Address6"];
         string[] negate = ["Negate Source", "Negate Destination", "negate-source", "negate-destination"];
         string[] terminal = ["allow", "accept", "deny", "drop", "reject", "reset-client", "reset-server", "reset-both"];
         bool Eligible(PolicyRule r) => terminal.Any(a => Eq(r.Get("Action"), a)) && !IsDisabledValue(r.Get("Disabled"))
-            && !IsTruthyFlag(r.Get("Unsupported Constraints")) && !IsDisabledValue(r.Get("Status")) && !negate.Any(c => r.Get(c).Length > 0 && !Eq(r.Get(c), "no") && !Eq(r.Get(c), "false"))
+            && !IsTruthyFlag(r.Get("Unsupported Constraints")) && !IsDisabledValue(r.Get("Status")) && !negate.Any(c => r.Get(c).Length > 0 && !Eq(r.Get(c), "no") && !Eq(r.Get(c), "false") && !Eq(r.Get(c), "unknown"))
             && required.All(c => r.Fields.ContainsKey(c) && r.Get(c).Length > 0);
         bool[] address = required.Select(c => c is "Source" or "Destination" or "Source Address" or "Destination Address").ToArray();
 

@@ -14,10 +14,29 @@ public static class PolicyReader
     // "Needs evidence" instead of the whole import being refused.
     private static readonly string[] PaloCore = ["Name", "Source Address", "Destination Address", "Service", "Action"];
     private static readonly string[] PaloOptional = ["Source Zone", "Destination Zone", "Application", "URL Category", "Profile", "Options", "Tags"];
+    // Most Palo Alto CSV exports have no negation columns. They are recorded as unknown so the negation checks report
+    // Needs evidence rather than a pass, without an import notice on every ordinary export.
+    private static readonly string[] PaloQuietOptional = ["Negate Source", "Negate Destination"];
     private static readonly string[] FortiCore = ["Status", "Source", "Destination", "Service", "Action"];
     private static readonly string[] FortiOptional = ["From", "To", "Security Profiles", "Log", "Hit Count"];
     private static readonly string[] PaloMarkers = ["Rule Usage Hit Count", "Rule Usage Rule Usage", "URL Category", "Source Zone", "Last Hit Date"];
     private static readonly string[] FortiMarkers = ["Policy", "Security Profiles", "Hit Count", "From"];
+
+    // Selectors where an empty cell can only mean the value was not exported. Blank profile and log cells stay blank:
+    // in a policy export they mean "none configured", which the checks report as a finding.
+    private static readonly HashSet<string> BlankMeansUnknown = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Status", "Action", "From", "To", "Source", "Destination", "Service",
+        "Source Zone", "Source Address", "Destination Zone", "Destination Address", "Application", "URL Category"
+    };
+
+    // Rule identity and selectors are never redacted: they are matched against hit counters and shown as evidence.
+    private static readonly HashSet<string> KeyColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Name", "Policy", "Policy ID", "ID", "Status", "Disabled", "Action", "From", "To", "Source", "Destination", "Service",
+        "Source Zone", "Source Address", "Destination Zone", "Destination Address", "Application", "URL Category",
+        "Schedule", "VDOM", "VSYS", "Virtual System", "Device Group", "Hit Count", "Rule Usage Hit Count", "Last Hit Date"
+    };
 
     private const string GuideHint = "Policy review › Evidence guide lists the supported captures and commands.";
 
@@ -133,6 +152,11 @@ public static class PolicyReader
     {
         var strict = new UTF8Encoding(false, throwOnInvalidBytes: true).GetDecoder();
         using var stream = OpenShared(path);
+        // A UTF-16 byte-order mark names the encoding; the strict UTF-8 check below would wrongly call it Latin-1.
+        var mark = new byte[2];
+        if (stream.Read(mark, 0, 2) == 2 && ((mark[0] == 0xFF && mark[1] == 0xFE) || (mark[0] == 0xFE && mark[1] == 0xFF)))
+            return mark[0] == 0xFF ? Encoding.Unicode : Encoding.BigEndianUnicode;
+        stream.Position = 0;
         var bytes = new byte[81920];
         var chars = new char[strict.GetCharCount(bytes, 0, bytes.Length, flush: false) + 8];
         int read;
@@ -209,7 +233,8 @@ public static class PolicyReader
             foreach (var row in range.Rows())
             {
                 token.ThrowIfCancellationRequested();
-                rows.Add(new(row.RowNumber(), row.Cells().Select(c => c.GetFormattedString()).ToArray()));
+                // A merged cell keeps its value only in its top-left cell; every rule it spans shares that value.
+                rows.Add(new(row.RowNumber(), row.Cells().Select(c => (c.IsMerged() ? c.MergedRange().FirstCell() : c).GetFormattedString()).ToArray()));
             }
             return new(rows, []);
         }
@@ -252,8 +277,11 @@ public static class PolicyReader
             absent.Add("Rule Usage Hit Count");
         if (absent.Count > 0)
             warnings.Add($"Columns not in this export: {string.Join(", ", absent)}. Each rule records them as unknown, and the checks that need them are marked Needs evidence.");
+        if (pa)
+            absent.AddRange(PaloQuietOptional.Where(h => !Has(h)));
 
         var rules = new List<PolicyRule>();
+        var blankRows = new SortedSet<int>();
         var skipped = new List<string>(problems);
         foreach (var row in data.Skip(1))
         {
@@ -269,12 +297,25 @@ public static class PolicyReader
             }
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             for (int j = 0; j < headers.Length; j++)
-                map[headers[j]] = SecretRedactor.Redact(fields[j]);
+            {
+                var value = fields[j];
+                // A blank selector is missing evidence, not a narrow rule: record it as unknown so no check can pass on it.
+                if (string.IsNullOrWhiteSpace(value) && BlankMeansUnknown.Contains(headers[j]))
+                {
+                    map[headers[j]] = "unknown";
+                    blankRows.Add(rules.Count + 1);
+                    continue;
+                }
+                // Secrets only appear in free text; redacting names and selectors would rewrite "Password reset portal".
+                map[headers[j]] = KeyColumns.Contains(headers[j]) ? value : SecretRedactor.Redact(value);
+            }
             foreach (var column in absent)
                 map[column] = "unknown";
             rules.Add(new(rules.Count + 1, map));
         }
 
+        if (blankRows.Count > 0)
+            warnings.Add($"{blankRows.Count} rule(s) have blank source, destination, service, zone, action or status cells (rows {string.Join(", ", blankRows.Take(MaxListedProblems))}{(blankRows.Count > MaxListedProblems ? ", …" : "")}). Blank cells are recorded as unknown, and the checks that need them are marked Needs evidence.");
         if (skipped.Count > 0)
         {
             var listed = string.Join(", ", skipped.Take(MaxListedProblems)) + (skipped.Count > MaxListedProblems ? $" and {skipped.Count - MaxListedProblems} more" : "");

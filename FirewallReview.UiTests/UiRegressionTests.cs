@@ -108,4 +108,30 @@ public class UiRegressionTests
         Assert.Equal("", model.Search);
         Assert.Equal(covering.Position, model.SelectedRule?.Rule.Position);
     }
+
+    // 2026-12-15 review: export buttons stayed enabled during a reload, and the export was then dropped without a word.
+    [AvaloniaFact]
+    public async Task Exports_wait_while_a_review_is_loading()
+    {
+        var model = new MainViewModel();
+        Assert.False(model.CanExport);
+        await model.LoadAsync(Fixture("palo.csv"));
+        Assert.True(model.CanExport);
+        var changed = new List<string?>();
+        model.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+        model.IsBusy = true;
+        Assert.False(model.CanExport);
+        Assert.Contains(nameof(MainViewModel.CanExport), changed);
+        model.IsBusy = false;
+        Assert.True(model.CanExport);
+    }
+
+    [AvaloniaFact]
+    public async Task The_compliance_summary_counts_in_plain_english()
+    {
+        var model = new MainViewModel();
+        await model.LoadAsync(Fixture("palo.csv"));
+        Assert.DoesNotContain(" 1 manual reviews", model.AuditSummary);
+        Assert.DoesNotContain(" 1 findings", model.AuditSummary);
+    }
 }

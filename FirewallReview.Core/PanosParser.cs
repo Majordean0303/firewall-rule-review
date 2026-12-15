@@ -190,6 +190,12 @@ public static class PanosParser
                 ["Negate Destination"] = Get(data, "negate-destination", "no"),
                 ["Schedule"] = Get(data, "schedule", "none"),
                 ["Source User"] = Get(data, "source-user", "any"),
+                // Shadow context: an interzone rule never matches intrazone traffic, and HIP or device constraints narrow a rule.
+                ["Rule Type"] = Get(data, "rule-type", "universal"),
+                ["Source HIP"] = Get(data, "source-hip", "any"),
+                ["Destination HIP"] = Get(data, "destination-hip", "any"),
+                ["Source Device"] = Get(data, "source-device", "any"),
+                ["Destination Device"] = Get(data, "destination-device", "any"),
                 ["Source Zone"] = Get(data, "from", "any"),
                 ["Source Address"] = Get(data, "source", "any"),
                 ["Destination Zone"] = Get(data, "to", "any"),

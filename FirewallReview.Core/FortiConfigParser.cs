@@ -158,6 +158,16 @@ public static class FortiConfigParser
                     var profiles = new[] { "av-profile", "webfilter-profile", "ips-sensor", "application-list", "ssl-ssh-profile", "profile-group" }
                         .Where(policy.Values.ContainsKey).Select(k => policy.Get(k)).ToArray();
                     var inspection = policy.Get("utm-status") == "disable" ? "none" : profiles.Length > 0 ? string.Join(", ", profiles) : "unknown";
+                    // FortiOS 7 keeps IPv6 addresses (srcaddr6/dstaddr6) and user groups apart from srcaddr/users. Both widen what the
+                    // policy matches, so the broad-access checks read the combined members; the IPv6 fields also stay separate so a
+                    // shadow check never treats an IPv4-only rule as covering IPv6 traffic.
+                    string Combined(params string[] keys)
+                    {
+                        var members = keys.Where(policy.Values.ContainsKey)
+                            .SelectMany(k => policy.Get(k).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                        return members.Count > 0 ? string.Join(", ", members) : "unknown";
+                    }
                     rules.Add(new(rules.Count + 1, new(StringComparer.OrdinalIgnoreCase)
                     {
                         ["Policy"] = policy.Name,
@@ -167,10 +177,12 @@ public static class FortiConfigParser
                         ["Action"] = policy.Get("action", "deny"),
                         ["From"] = policy.Get("srcintf"),
                         ["To"] = policy.Get("dstintf"),
-                        ["Source"] = policy.Get("srcaddr"),
-                        ["Destination"] = policy.Get("dstaddr"),
-                        ["Source User"] = policy.Get("users", policy.Get("groups", "any")),
-                        ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "service-negate" }.Any(k => policy.Get(k) == "enable") ? "yes" : "no",
+                        ["Source"] = Combined("srcaddr", "srcaddr6"),
+                        ["Destination"] = Combined("dstaddr", "dstaddr6"),
+                        ["Source Address6"] = policy.Get("srcaddr6", ""),
+                        ["Destination Address6"] = policy.Get("dstaddr6", ""),
+                        ["Source User"] = policy.Values.ContainsKey("users") || policy.Values.ContainsKey("groups") ? Combined("users", "groups") : "any",
+                        ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate" }.Any(k => policy.Get(k) == "enable") ? "yes" : "no",
                         ["Service"] = policy.Get("service"),
                         ["Schedule"] = policy.Get("schedule"),
                         ["Negate Source"] = policy.Get("srcaddr-negate", "no") == "enable" ? "yes" : "no",

@@ -4,6 +4,9 @@ namespace FirewallReview.Core;
 
 public static class WorkbookExport
 {
+    // Excel cells hold at most 32,767 characters; a long address group must not stop the whole workbook from saving.
+    private static string Fit(string text) => text.Length > 32767 ? text[..32700] + " [truncated; see JSON]" : text;
+
     public static string Json(ReviewResult report) => JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
     public static void Write(ReviewResult report, string path, CancellationToken token = default)
     {
@@ -54,7 +57,7 @@ new object?[] {report.Metrics.GetValueOrDefault("active_rules",0),report.Metrics
                     if (cells[c] is int number)
                         dashboard.Cell(row, c + 1).Value = number;
                     else
-                        dashboard.Cell(row, c + 1).Value = cells[c]?.ToString() ?? "";
+                        dashboard.Cell(row, c + 1).Value = Fit(cells[c]?.ToString() ?? "");
                 }
                 row++;
             }
@@ -77,12 +80,12 @@ new object?[] {report.Metrics.GetValueOrDefault("active_rules",0),report.Metrics
                 row++;
                 dashboard.Cell(row, 1).Value = item.Label;
                 dashboard.Cell(row, 2).Value = item.Value;
-                dashboard.Cell(row, 3).Value = item.Detail;
+                dashboard.Cell(row, 3).Value = Fit(item.Detail);
             }
             row++;
             foreach (var note in report.CoverageNotes)
             {
-                dashboard.Cell(++row, 1).Value = note;
+                dashboard.Cell(++row, 1).Value = Fit(note);
             }
             if (report.Nist is not null)
             {
@@ -91,7 +94,7 @@ new object?[] {report.Metrics.GetValueOrDefault("active_rules",0),report.Metrics
                 foreach (var (key, value) in report.Nist)
                 {
                     dashboard.Cell(++row, 1).Value = key;
-                    dashboard.Cell(row, 2).Value = value is IEnumerable<string> list ? string.Join(", ", list) : value?.ToString() ?? "Unknown";
+                    dashboard.Cell(row, 2).Value = Fit(value is IEnumerable<string> list ? string.Join(", ", list) : value?.ToString() ?? "Unknown");
                 }
             }
             if (report.Cis is not null)
@@ -102,7 +105,7 @@ new object?[] {report.Metrics.GetValueOrDefault("active_rules",0),report.Metrics
                 {
                     dashboard.Cell(++row, 1).Value = c.Desc;
                     dashboard.Cell(row, 2).Value = c.Status;
-                    dashboard.Cell(row, 3).Value = c.Value;
+                    dashboard.Cell(row, 3).Value = Fit(c.Value);
                 }
             }
             dashboard.Column(1).Width = 58;
@@ -124,7 +127,7 @@ new object?[] {report.Metrics.GetValueOrDefault("active_rules",0),report.Metrics
                 {
                     token.ThrowIfCancellationRequested();
                     for (int c = 0; c < headers.Length; c++)
-                        sheet.Cell(i + 2, c + 1).Value = rules[i].Get(headers[c]);
+                        sheet.Cell(i + 2, c + 1).Value = Fit(rules[i].Get(headers[c]));
                 }
                 if (headers.Length > 0)
                 {

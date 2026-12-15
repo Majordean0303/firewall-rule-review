@@ -136,8 +136,14 @@ public sealed class UpdateService : IUpdateService
         if (!Uri.TryCreate(dl, UriKind.Absolute, out var dlUri) || dlUri.Scheme != Uri.UriSchemeHttps)
             return UpdateCheckResult.Failed(currentVersion, "Download URL must use HTTPS.");
 
-        if (enforceOfficialSource && !dl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase))
+        // Check the URL that will actually be fetched: a raw prefix match let "releases/download/../../other/repo" through.
+        if (enforceOfficialSource && (!dl.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase)
+            || !dlUri.AbsoluteUri.StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase)
+            || dl.Contains("..", StringComparison.Ordinal) || dl.Contains("%2e", StringComparison.OrdinalIgnoreCase)))
             return UpdateCheckResult.Failed(currentVersion, "Download URL rejected: outside official repository releases.");
+
+        if (!Path.GetExtension(dlUri.AbsolutePath).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            return UpdateCheckResult.Failed(currentVersion, "Download URL rejected: the update must be a Windows installer (.exe).");
 
         var sha = (manifest.Sha256 ?? "").Trim().ToLowerInvariant();
         if (sha.Length != 64 || !IsHex(sha))
@@ -192,6 +198,8 @@ public sealed class UpdateService : IUpdateService
                 {
                     await fs.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                     received += read;
+                    if (update.ExpectedSizeBytes is > 0 and var expected && received > expected)
+                        throw new InvalidDataException("The download is larger than the release manifest states, so it was stopped.");
                     if (total > 0)
                         progress?.Report(Math.Clamp((double)received / total * 100.0, 0, 100));
                 }

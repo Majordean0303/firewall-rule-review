@@ -127,8 +127,9 @@ public static class ReviewEngine
         return protocols == Protocols.None && !Has("sctp") && !Has("icmp") ? Protocols.Tcp | Protocols.Udp : protocols;
     }
 
-    /// <summary>What each permit rule's service says about the three service checks.</summary>
-    internal sealed record ServiceAnswers(ServiceAnswer Admin, ServiceAnswer LateralAndDb, ServiceAnswer Cleartext);
+    /// <summary>What each permit rule's service says about the three service checks, and whether it names every TCP or UDP port.
+    /// On Palo Alto a named application narrows it, so EveryPort then is false; an unknown application may be any and is left to the caller.</summary>
+    internal sealed record ServiceAnswers(ServiceAnswer Admin, ServiceAnswer LateralAndDb, ServiceAnswer Cleartext, bool EveryPort);
 
     /// <summary>Service answers by rule position. Rulebases repeat the same services, so each combination is read once.</summary>
     internal static Dictionary<int, ServiceAnswers> ReadServices(IEnumerable<PolicyRule> permits, bool paloAlto)
@@ -151,6 +152,7 @@ public static class ReviewEngine
         service = PlainDigits(service);
         var ports = ReadPorts(service);
         bool anyApplication = Members(application).Any(a => Eq(a, "any"));
+        bool everyPort = ports.Every != Protocols.None && (!paloAlto || Eq(application, "any") || Unknown(application));
         if (paloAlto && anyApplication && Members(service).Any(s => Eq(s, "application-default")))
             ports.Every = Protocols.Tcp | Protocols.Udp;
         var text = anyApplication || Unknown(application) ? ports.Rest : $"{ports.Rest}, {application}";
@@ -177,7 +179,7 @@ public static class ReviewEngine
                 return ServiceAnswer.EveryService;
             return certain ? ServiceAnswer.UrlCategory : ports.Ranges.Any(Holds) ? ServiceAnswer.PossibleRange : ServiceAnswer.NotPermitted;
         }
-        return new(Answer(AdminCheck), Answer(LateralAndDbCheck), Answer(CleartextCheck));
+        return new(Answer(AdminCheck), Answer(LateralAndDbCheck), Answer(CleartextCheck), everyPort);
     }
 
     /// <summary>Why a rule leaves a service check undecided, or null when its service answers the check.</summary>
@@ -225,7 +227,10 @@ public static class ReviewEngine
         bool Accept(PolicyRule r) => Eq(r.Get("Action"), "allow") || Eq(r.Get("Action"), "accept") || Eq(r.Get("Action"), "unknown");
         bool Source(PolicyRule r) => Eq(r.Get(srcField), pa ? "any" : "all") || Eq(r.Get(srcField), "any") || Eq(r.Get(srcField), "all") || Eq(r.Get(srcField), "0.0.0.0/0") || Eq(r.Get(srcField), "::/0");
         bool Destination(PolicyRule r) => (Eq(r.Get(dstField), pa ? "any" : "all") || Eq(r.Get(dstField), "any") || Eq(r.Get(dstField), "all") || Eq(r.Get(dstField), "0.0.0.0/0") || Eq(r.Get(dstField), "::/0")) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
-        bool Service(PolicyRule r) => (Eq(r.Get("Service"), pa ? "any" : "all") || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || (pa && Eq(r.Get("Service"), "application-default"))) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
+        // The services of the permit rules, read once per rule for tables, risk, findings and alerts.
+        var services = ReadServices(rules.Where(r => Active(r) && Accept(r)), pa);
+        bool EveryPort(PolicyRule r) => services.GetValueOrDefault(r.Position)?.EveryPort ?? false;
+        bool Service(PolicyRule r) => (Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || EveryPort(r) || (pa && Eq(r.Get("Service"), "application-default"))) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
         bool Profile(PolicyRule r) => Accept(r) && (pa ? Missing(r.Get("Profile")) : (Missing(r.Get("Security Profiles")) || r.Get("Security Profiles").Contains("no-inspection", StringComparison.OrdinalIgnoreCase)));
         bool Logs(PolicyRule r) => pa ? Missing(r.Get("Options")) || Eq(r.Get("Log At Session End"), "no") : Missing(r.Get("Log")) || Eq(r.Get("Log"), "disable") || Eq(r.Get("Log"), "disabled") || Eq(r.Get("Log"), "utm");
         bool Tags(PolicyRule r) => pa && Eq(r.Get("Tags"), "none");
@@ -233,8 +238,6 @@ public static class ReviewEngine
         bool Negated(PolicyRule r) => Accept(r) && (IsTruthyFlag(r.Get("Negate Source")) || IsTruthyFlag(r.Get("Negate Destination")));
         bool BroadSubnet(PolicyRule r) => Accept(r) && (HasBroadCidr(r.Get(srcField)) || HasBroadCidr(r.Get(dstField)));
         bool QuadAny(PolicyRule r) => Accept(r) && Source(r) && Destination(r) && Service(r);
-        // The service checks are read for tables, risk, findings and alerts; work them out once per rule.
-        var services = ReadServices(rules.Where(r => Active(r) && Accept(r)), pa);
         ServiceAnswer AdminService(PolicyRule r) => services.GetValueOrDefault(r.Position)?.Admin ?? ServiceAnswer.NotPermitted;
         ServiceAnswer LateralDbService(PolicyRule r) => services.GetValueOrDefault(r.Position)?.LateralAndDb ?? ServiceAnswer.NotPermitted;
         ServiceAnswer CleartextService(PolicyRule r) => services.GetValueOrDefault(r.Position)?.Cleartext ?? ServiceAnswer.NotPermitted;
@@ -323,7 +326,7 @@ public static class ReviewEngine
         var zoneAnyRules = active.Where(ZoneAny).ToList();
         var negatedRules = active.Where(Negated).ToList();
         var broadSubnetRules = active.Where(BroadSubnet).ToList();
-        var appBypassRules = active.Where(r => Accept(r) && ((pa && Eq(r.Get("Application"), "any")) || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all"))).ToList();
+        var appBypassRules = active.Where(r => Accept(r) && ((pa && Eq(r.Get("Application"), "any")) || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || (!pa && EveryPort(r)))).ToList();
 
         tables["Quad-Any Rules"] = quadAnyRules;
         tables["Lateral & DB Ports"] = lateralDbRules;
@@ -363,7 +366,7 @@ public static class ReviewEngine
 
         var report = new ReviewResult(site, input.Vendor, rules, metrics, tables, risk, notes, input.Nist, input.Cis);
         var compliance = Compliance.Evaluate(report);
-        var alerts = BuildAlerts(report, active, missingCounters, uncountedReverse, reverseUnknown, AdminService, LateralDbService, CleartextService);
+        var alerts = BuildAlerts(report, active, missingCounters, uncountedReverse, reverseUnknown, AdminService, LateralDbService, CleartextService, EveryPort);
         var scorecard = BuildScorecard(report, active, unknown);
         return report with
         {
@@ -421,7 +424,7 @@ public static class ReviewEngine
             if (accept(r) && destination(r))
                 findings.Add("[HIGH] Unrestricted Destination Address (any/all): Permits traffic to any target IP without Layer-7 restriction.");
             if (accept(r) && service(r))
-                findings.Add("[HIGH] Unrestricted Service / Ports: Permits all ports or unpinned application-default with Application = any.");
+                findings.Add("[HIGH] Unrestricted Service / Ports: Permits all ports, every port of TCP or UDP, or unpinned application-default with Application = any.");
             if (profile(r))
                 findings.Add("[HIGH] Missing Threat Inspection Profile: Permit policy lacks AV, IPS, Anti-Spyware, or Deep Inspection profiles.");
             var svc = ServiceText(r, pa);
@@ -482,7 +485,8 @@ public static class ReviewEngine
 
     private static List<SecurityAlert> BuildAlerts(ReviewResult report, List<PolicyRule> active, List<PolicyRule> missingCounters,
         List<PolicyRule> uncountedReverse, bool reverseUnknown,
-        Func<PolicyRule, ServiceAnswer> adminService, Func<PolicyRule, ServiceAnswer> lateralDbService, Func<PolicyRule, ServiceAnswer> cleartextService)
+        Func<PolicyRule, ServiceAnswer> adminService, Func<PolicyRule, ServiceAnswer> lateralDbService, Func<PolicyRule, ServiceAnswer> cleartextService,
+        Func<PolicyRule, bool> everyPort)
     {
         int unknownHits = missingCounters.Count;
         bool pa = report.Vendor == FirewallVendor.PaloAlto;
@@ -508,7 +512,7 @@ public static class ReviewEngine
         bool OpenOrUnknown(string v) => Eq(v, "any") || Unknown(v);
         bool AppUrlGap(PolicyRule r) => pa && OpenOrUnknown(r.Get("Application")) && OpenOrUnknown(r.Get("URL Category")) &&
             (Unknown(r.Get("Application")) || Unknown(r.Get("URL Category")));
-        bool ServiceOpen(PolicyRule r) => AnyValue(r.Get("Service")) || (pa && Eq(r.Get("Service"), "application-default"));
+        bool ServiceOpen(PolicyRule r) => AnyValue(r.Get("Service")) || everyPort(r) || (pa && Eq(r.Get("Service"), "application-default"));
         var srcField = pa ? "Source Address" : "Source";
         var dstField = pa ? "Destination Address" : "Destination";
         // An unknown source, destination or service could be any; a blank or missing cell is a gap, not a narrow rule.

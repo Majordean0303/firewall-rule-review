@@ -95,8 +95,10 @@ public static class Compliance
         var dstZone = pa ? "Destination Zone" : "To";
         Check("NET-01", "Network", permit, r => Is(r.Get(source), "any", "all", "0.0.0.0/0", "::/0") || Is(r.Get(dest), "any", "all", "0.0.0.0/0", "::/0"), [source, dest, "Action"],
             "Validate business need; narrow permitted sources/destinations and document exceptions.", "Broad access is a review finding, not proof of a standards violation.");
-        // Same reading as ALT-NET-004: on Palo Alto, application-default with any application is as open as service any.
-        Check("NET-02", "Network", permit, r => Is(r.Get("Service"), "any", "all") || (pa && Is(r.Get("Service"), "application-default") && Is(r.Get("Application"), "any")), pa ? ["Service", "Application", "Action"] : ["Service", "Action"], "Restrict services to approved protocols and ports.", "Named service groups need object definitions for full coverage.");
+        // One reading of the services for NET-02 and the service checks below.
+        var answers = ReviewEngine.ReadServices(permit, pa);
+        // Same reading as ALT-NET-004: a service for every TCP or UDP port is a broad one, and on Palo Alto, application-default with any application is as open as service any.
+        Check("NET-02", "Network", permit, r => Is(r.Get("Service"), "any", "all") || ((answers[r.Position].EveryPort || (pa && Is(r.Get("Service"), "application-default"))) && (!pa || Is(r.Get("Application"), "any"))), pa ? ["Service", "Application", "Action"] : ["Service", "Action"], "Restrict services to approved protocols and ports.", "Named service groups need object definitions for full coverage.");
         var log = pa ? "Options" : "Log";
         Check("LOG-01", "Logging", active, r => (r.Fields.ContainsKey(log) && Is(r.Get(log), "", "none", "disabled", "disable", "utm")) || (pa && Is(r.Get("Log At Session End"), "no")), [log],
             "Enable appropriate session logging and forwarding; verify receipt and retention in the log platform.", "A configured profile does not prove successful log delivery or retention.");
@@ -106,7 +108,6 @@ public static class Compliance
         // Palo Alto service checks read Service plus Application, so a missing Application is missing evidence.
         string[] serviceFields = pa ? ["Service", "Application"] : ["Service"];
         // Same reading as ALT-NET-005, ALT-NET-006 and ALT-THR-002, so a control never contradicts its alert.
-        var answers = ReviewEngine.ReadServices(permit, pa);
         static bool Undecided(ReviewEngine.ServiceAnswer answer) => answer is not (ReviewEngine.ServiceAnswer.Permitted or ReviewEngine.ServiceAnswer.NotPermitted);
         Check("ENC-01", "Crypto", permit, r => answers[r.Position].Cleartext == ReviewEngine.ServiceAnswer.Permitted, serviceFields,
             "Replace cleartext protocols or document required protected transport and compensating controls.", "Service-name heuristic; encrypted tunnels and custom objects require review.", r => Undecided(answers[r.Position].Cleartext));

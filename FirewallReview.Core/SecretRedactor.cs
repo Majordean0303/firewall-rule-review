@@ -10,6 +10,10 @@ public static class SecretRedactor
 {
     private const string Mark = "[REDACTED]";
 
+    // A text without any of these holds nothing to hide; this check is cheaper than reading the text word by word or by patterns.
+    private static readonly string[] Hints = ["pass", "secret", "key", "communit", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN", "pw", "cred"];
+    private static bool HasHint(string text) => Hints.Any(h => text.Contains(h, StringComparison.OrdinalIgnoreCase));
+
     // ---- Free text --------------------------------------------------------------------------------------------
 
     // Names of a secret. Anything written directly behind one ("pskZebra", "psk1") counts as the next word.
@@ -49,6 +53,8 @@ public static class SecretRedactor
     {
         if (string.IsNullOrEmpty(input))
             return string.Empty;
+        if (!HasHint(input))
+            return input;
         var text = input.AsSpan();
         ReadOnlySpan<char> previous = default;
         int open = -1, kept = -1;                    // end of a secret name whose next word is not read yet; end of the first one an ordinary word followed
@@ -213,15 +219,12 @@ public static class SecretRedactor
         ];
     }
 
-    private static readonly string[] Hints = ["pass", "secret", "key", "community", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN"];
-
     /// <summary>Hides the secrets in configuration lines. For free text use <see cref="RedactComment"/>.</summary>
     public static string Redact(string? input)
     {
         if (string.IsNullOrEmpty(input))
             return string.Empty;
-        // Every pattern needs one of these words; skipping the regexes keeps bulk redaction of rule fields cheap.
-        if (!Hints.Any(h => input.Contains(h, StringComparison.OrdinalIgnoreCase)))
+        if (!HasHint(input))
             return input;
 
         var output = input;

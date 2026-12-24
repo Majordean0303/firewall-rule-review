@@ -327,7 +327,7 @@ public partial class MainViewModel : UiOperation
         : $"Read {Path.GetFileName(_lastPath)} again with the current vendor and site name (F5)";
 
     /// <summary>True when some active rules have no usable hit counter, so a counter file would help.</summary>
-    private bool NeedsHitCounters => _result?.Alerts.Any(a => a.Id == "ALT-EVD-001" && a.Status == "Needs evidence") == true;
+    private bool NeedsHitCounters => _result?.Alerts.Any(a => a.Id == "ALT-EVD-001" && a.AffectedCount > 0) == true;
     public bool CanAddHitCounters => NeedsHitCounters && !IsBusy;
 
     protected override void OnBusyChanged()
@@ -656,8 +656,9 @@ public partial class MainViewModel : UiOperation
     {
         static string Clean(string text)
         {
-            var invalid = Path.GetInvalidFileNameChars();
-            var cleaned = new string(text.Trim().Select(c => invalid.Contains(c) || char.IsWhiteSpace(c) ? '-' : c).ToArray()).Trim('-', '.');
+            // Reports are shared between systems, so names avoid what Windows refuses on Linux and macOS too.
+            var invalid = Path.GetInvalidFileNameChars().Union("<>:\"/\\|?*").ToArray();
+            var cleaned = new string(text.Trim().Select(c => c < ' ' || invalid.Contains(c) || char.IsWhiteSpace(c) ? '-' : c).ToArray()).Trim('-', '.');
             while (cleaned.Contains("--"))
                 cleaned = cleaned.Replace("--", "-");
             return cleaned;

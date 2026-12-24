@@ -22,6 +22,177 @@ public static class ReviewEngine
         return application.Length == 0 || Eq(application, "any") || Eq(application, "unknown") ? service : $"{service}, {application}";
     }
 
+    /// <summary>One service check: the names and single ports it looks for, and its ports by protocol for port ranges.</summary>
+    private sealed record ServiceCheck(Regex Names, int[] Tcp, int[] Udp);
+    private static readonly ServiceCheck AdminCheck = new(Admin, [22, 3389, 5900, 5985, 5986, 8443], [3389]);
+    private static readonly ServiceCheck CleartextCheck = new(Cleartext, [20, 21, 23, 80, 110, 143], [69, 161]);
+    private static readonly ServiceCheck LateralAndDbCheck = new(LateralAndDb, [135, 137, 139, 389, 445, 1433, 1434, 1521, 2049, 3306, 5432, 6379, 9200, 27017], [135, 137, 138, 389, 1434, 2049]);
+
+    /// <summary>What a rule's service says about a check. Everything between the first and the last value is undecided: the rule may
+    /// permit such a service, but the file does not show it, so the check must not pass.</summary>
+    internal enum ServiceAnswer
+    {
+        NotPermitted, UnknownService, UnknownApplication, UrlCategory, PossibleRange, EveryService, Permitted
+    }
+
+    [Flags]
+    private enum Protocols
+    {
+        None = 0, Tcp = 1, Udp = 2
+    }
+
+    private sealed class ServicePorts
+    {
+        /// <summary>The service text without the ranges below, for the checks on names and single ports.</summary>
+        public string Rest = "";
+        public Protocols Every;
+        public readonly List<(int From, int To, Protocols Protocols, bool Certain)> Ranges = [];
+    }
+
+    // Two or more port numbers joined by a dash. In "443:1024-65535" (FortiOS) the part after the colon is the source port.
+    private static readonly Regex PortChain = new(@"(?:(?<![A-Za-z0-9.])|(?<=tcp|udp|sctp|ports?))(?<![0-9]:)[0-9]{1,5}(?:\s*[-–]\s*[0-9]{1,5})+(?![0-9.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex ProtocolNames = new(@"(?:tcp|udp|sctp|icmp|(?<![A-Za-z])ports?)(?:[-_/&+\s]*(?:tcp|udp|sctp|icmp|ports?))*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+
+    /// <summary>Full-width characters and the digits of other scripts as plain ASCII, so "tcp/２０-３０" reads like "tcp/20-30".</summary>
+    private static string PlainDigits(string text) => text.All(char.IsAscii) ? text : string.Concat(text.Select(c =>
+        c is >= '\uFF01' and <= '\uFF5E' ? (char)(c - 0xFEE0) : char.IsDigit(c) ? (char)('0' + CharUnicodeInfo.GetDecimalDigitValue(c)) : c));
+
+    private static ServicePorts ReadPorts(string service)
+    {
+        var ports = new ServicePorts();
+        var rest = new List<string>();
+        Protocols? previous = null;
+        foreach (var member in service.Trim('[', ']').Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(m => m.Trim('"', '\'')))
+        {
+            if (Eq(member, "any") || Eq(member, "all"))
+                ports.Every = Protocols.Tcp | Protocols.Udp;
+            else if (Eq(member, "ALL_TCP"))
+                ports.Every |= Protocols.Tcp;
+            else if (Eq(member, "ALL_UDP"))
+                ports.Every |= Protocols.Udp;
+            var names = ProtocolNames.Matches(member);
+            var numeric = !member.Any(char.IsLetter);
+            // In "udp/53,20-30" the protocol also holds for the ports after the comma.
+            var inherited = numeric ? previous : null;
+            previous = names.Count > 0 ? ProtocolsOf(names[^1].Value) : inherited;
+            int following = 0;
+            bool? protocolLast = null;
+            rest.Add(PortChain.Replace(member, chain =>
+            {
+                var numbers = chain.Value.Split('-', '–').Select(n => int.Parse(n.Trim(), CultureInfo.InvariantCulture)).ToArray();
+                if (numbers.Any(n => n > 65535))
+                    return chain.Value;
+                while (following < names.Count && names[following].Index < chain.Index)
+                    following++;
+                // "tcp/20-30" names the protocol before the range and "20-30/tcp" after it. The name that touches the range counts;
+                // when both or neither does, the member's first range shows which way round it is written.
+                var before = following > 0 ? names[following - 1] : null;
+                var after = following < names.Count ? names[following] : null;
+                protocolLast ??= before is null;
+                bool touchesBefore = before is not null && Touching(member, before.Index + before.Length, chain.Index);
+                bool touchesAfter = after is not null && Touching(member, chain.Index + chain.Length, after.Index);
+                var name = (touchesBefore != touchesAfter ? touchesAfter : protocolLast.Value) ? after ?? before : before ?? after;
+                var explicitPorts = name is not null || numeric;
+                var protocols = name is not null ? ProtocolsOf(name.Value) : inherited ?? (Protocols.Tcp | Protocols.Udp);
+                if (numbers is [<= 1, 65535])
+                {
+                    ports.Every |= protocols;
+                    return " ";
+                }
+                if (explicitPorts)
+                    foreach (var n in numbers)
+                        ports.Ranges.Add((n, n, protocols, true));
+                // "udp-500-4500" can mean two ports as well as a range: the ports in between are possible, not proven.
+                int end = chain.Index + chain.Length;
+                bool twoPorts = (chain.Index > 0 && member[chain.Index - 1] == '-') || (end < member.Length && member[end] == '-');
+                for (int i = 1; i < numbers.Length; i++)
+                    if (numbers[i - 1] < numbers[i])
+                        ports.Ranges.Add((numbers[i - 1], numbers[i], protocols, explicitPorts && numbers.Length == 2 && !twoPorts));
+                // Without a protocol the name stays in the text, so a port number in it counts as it does in any other name.
+                return explicitPorts ? " " : chain.Value;
+            }));
+        }
+        ports.Rest = string.Join(", ", rest);
+        return ports;
+    }
+
+    /// <summary>True when no space or other text separates the protocol name from the range.</summary>
+    private static bool Touching(string member, int from, int to) => member.AsSpan(from, to - from).Trim("/_-").IsEmpty;
+
+    private static Protocols ProtocolsOf(string names)
+    {
+        bool Has(string name) => names.Contains(name, StringComparison.OrdinalIgnoreCase);
+        var protocols = (Has("tcp") ? Protocols.Tcp : 0) | (Has("udp") ? Protocols.Udp : 0);
+        // "ports 20-30" names no protocol, so it may be either.
+        return protocols == Protocols.None && !Has("sctp") && !Has("icmp") ? Protocols.Tcp | Protocols.Udp : protocols;
+    }
+
+    /// <summary>What each permit rule's service says about the three service checks, and whether it names every TCP or UDP port.
+    /// On Palo Alto a named application narrows it, so EveryPort then is false; an unknown application may be any and is left to the caller.</summary>
+    internal sealed record ServiceAnswers(ServiceAnswer Admin, ServiceAnswer LateralAndDb, ServiceAnswer Cleartext, bool EveryPort);
+
+    /// <summary>Service answers by rule position. Rulebases repeat the same services, so each combination is read once.</summary>
+    internal static Dictionary<int, ServiceAnswers> ReadServices(IEnumerable<PolicyRule> permits, bool paloAlto)
+    {
+        var known = new Dictionary<(string, string, string), ServiceAnswers>();
+        var answers = new Dictionary<int, ServiceAnswers>();
+        foreach (var r in permits)
+        {
+            var key = (r.Get("Service"), paloAlto ? r.Get("Application") : "any", paloAlto ? r.Get("URL Category") : "any");
+            if (!known.TryGetValue(key, out var answer))
+                known[key] = answer = ReadService(key.Item1, key.Item2, key.Item3, paloAlto);
+            answers[r.Position] = answer;
+        }
+        return answers;
+    }
+
+    private static ServiceAnswers ReadService(string service, string application, string category, bool paloAlto)
+    {
+        bool Unknown(string v) => v.Length == 0 || Eq(v, "unknown");
+        service = PlainDigits(service);
+        var ports = ReadPorts(service);
+        bool anyApplication = Members(application).Any(a => Eq(a, "any"));
+        bool everyPort = ports.Every != Protocols.None && (!paloAlto || Eq(application, "any") || Unknown(application));
+        if (paloAlto && anyApplication && Members(service).Any(s => Eq(s, "application-default")))
+            ports.Every = Protocols.Tcp | Protocols.Udp;
+        var text = anyApplication || Unknown(application) ? ports.Rest : $"{ports.Rest}, {application}";
+        bool limitedByCategory = !Unknown(category) && !Members(category).Any(c => Eq(c, "any"));
+
+        ServiceAnswer Answer(ServiceCheck check)
+        {
+            if (check.Names.IsMatch(text))
+                return ServiceAnswer.Permitted;
+            if (Unknown(application))
+                return ServiceAnswer.UnknownApplication;
+            if (Unknown(service))
+                return ServiceAnswer.UnknownService;
+            // A named application decides what the rule permits, however wide its ports are.
+            if (!anyApplication)
+                return ServiceAnswer.NotPermitted;
+            bool Holds((int From, int To, Protocols Protocols, bool Certain) range) =>
+                (range.Protocols.HasFlag(Protocols.Tcp) && check.Tcp.Any(p => p >= range.From && p <= range.To)) ||
+                (range.Protocols.HasFlag(Protocols.Udp) && check.Udp.Any(p => p >= range.From && p <= range.To));
+            bool certain = ports.Ranges.Any(range => range.Certain && Holds(range));
+            if (certain && !limitedByCategory)
+                return ServiceAnswer.Permitted;
+            if (ports.Every != Protocols.None)
+                return ServiceAnswer.EveryService;
+            return certain ? ServiceAnswer.UrlCategory : ports.Ranges.Any(Holds) ? ServiceAnswer.PossibleRange : ServiceAnswer.NotPermitted;
+        }
+        return new(Answer(AdminCheck), Answer(LateralAndDbCheck), Answer(CleartextCheck), everyPort);
+    }
+
+    /// <summary>Why a rule leaves a service check undecided, or null when its service answers the check.</summary>
+    private static string? ServiceGapReason(ServiceAnswer answer) => answer switch
+    {
+        ServiceAnswer.EveryService => "permits every service or every port of a protocol, which includes these",
+        ServiceAnswer.PossibleRange => "has a service name that may stand for a port range with such a port",
+        ServiceAnswer.UrlCategory => "permits a port range with such a port, but only for a URL category",
+        ServiceAnswer.UnknownApplication => "has no known application in this file",
+        ServiceAnswer.UnknownService => "has no known service in this file",
+        _ => null
+    };
+
     private static bool Eq(string x, string y) => x.Trim().Equals(y, StringComparison.OrdinalIgnoreCase);
     private static bool Missing(string value) => value.Length == 0 || Eq(value, "none");
     private static bool IsDisabledValue(string value) => new[] { "yes", "true", "1", "disabled", "disable" }.Any(v => Eq(value, v));
@@ -56,7 +227,10 @@ public static class ReviewEngine
         bool Accept(PolicyRule r) => Eq(r.Get("Action"), "allow") || Eq(r.Get("Action"), "accept") || Eq(r.Get("Action"), "unknown");
         bool Source(PolicyRule r) => Eq(r.Get(srcField), pa ? "any" : "all") || Eq(r.Get(srcField), "any") || Eq(r.Get(srcField), "all") || Eq(r.Get(srcField), "0.0.0.0/0") || Eq(r.Get(srcField), "::/0");
         bool Destination(PolicyRule r) => (Eq(r.Get(dstField), pa ? "any" : "all") || Eq(r.Get(dstField), "any") || Eq(r.Get(dstField), "all") || Eq(r.Get(dstField), "0.0.0.0/0") || Eq(r.Get(dstField), "::/0")) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
-        bool Service(PolicyRule r) => (Eq(r.Get("Service"), pa ? "any" : "all") || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || (pa && Eq(r.Get("Service"), "application-default"))) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
+        // The services of the permit rules, read once per rule for tables, risk, findings and alerts.
+        var services = ReadServices(rules.Where(r => Active(r) && Accept(r)), pa);
+        bool EveryPort(PolicyRule r) => services.GetValueOrDefault(r.Position)?.EveryPort ?? false;
+        bool Service(PolicyRule r) => (Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || EveryPort(r) || (pa && Eq(r.Get("Service"), "application-default"))) && (!pa || (Eq(r.Get("Application"), "any") && Eq(r.Get("URL Category"), "any")));
         bool Profile(PolicyRule r) => Accept(r) && (pa ? Missing(r.Get("Profile")) : (Missing(r.Get("Security Profiles")) || r.Get("Security Profiles").Contains("no-inspection", StringComparison.OrdinalIgnoreCase)));
         bool Logs(PolicyRule r) => pa ? Missing(r.Get("Options")) || Eq(r.Get("Log At Session End"), "no") : Missing(r.Get("Log")) || Eq(r.Get("Log"), "disable") || Eq(r.Get("Log"), "disabled") || Eq(r.Get("Log"), "utm");
         bool Tags(PolicyRule r) => pa && Eq(r.Get("Tags"), "none");
@@ -64,9 +238,11 @@ public static class ReviewEngine
         bool Negated(PolicyRule r) => Accept(r) && (IsTruthyFlag(r.Get("Negate Source")) || IsTruthyFlag(r.Get("Negate Destination")));
         bool BroadSubnet(PolicyRule r) => Accept(r) && (HasBroadCidr(r.Get(srcField)) || HasBroadCidr(r.Get(dstField)));
         bool QuadAny(PolicyRule r) => Accept(r) && Source(r) && Destination(r) && Service(r);
-        string Svc(PolicyRule r) => ServiceText(r, pa);
-        bool HighRaw(PolicyRule r) => Accept(r) && (Source(r) || Destination(r) || Service(r) || Profile(r) || Cleartext.IsMatch(Svc(r)) || LateralAndDb.IsMatch(Svc(r)));
-        bool MediumRaw(PolicyRule r) => Zero(r) || Logs(r) || Tags(r) || Negated(r) || (Accept(r) && Admin.IsMatch(Svc(r)));
+        ServiceAnswer AdminService(PolicyRule r) => services.GetValueOrDefault(r.Position)?.Admin ?? ServiceAnswer.NotPermitted;
+        ServiceAnswer LateralDbService(PolicyRule r) => services.GetValueOrDefault(r.Position)?.LateralAndDb ?? ServiceAnswer.NotPermitted;
+        ServiceAnswer CleartextService(PolicyRule r) => services.GetValueOrDefault(r.Position)?.Cleartext ?? ServiceAnswer.NotPermitted;
+        bool HighRaw(PolicyRule r) => Accept(r) && (Source(r) || Destination(r) || Service(r) || Profile(r) || CleartextService(r) == ServiceAnswer.Permitted || LateralDbService(r) == ServiceAnswer.Permitted);
+        bool MediumRaw(PolicyRule r) => Zero(r) || Logs(r) || Tags(r) || Negated(r) || AdminService(r) == ServiceAnswer.Permitted;
         // Risk level is read for the risk tables, the risk column and the findings; work it out once per rule.
         var levels = new Dictionary<int, int>();
         int Level(PolicyRule r)
@@ -113,11 +289,12 @@ public static class ReviewEngine
             { "tags_none", tables["Tags None"].Count }
         };
 
-        var adminRules = active.Where(r => Accept(r) && Admin.IsMatch(Svc(r))).ToList();
-        var cleartextRules = active.Where(r => Accept(r) && Cleartext.IsMatch(Svc(r))).ToList();
+        var adminRules = active.Where(r => AdminService(r) == ServiceAnswer.Permitted).ToList();
+        var cleartextRules = active.Where(r => CleartextService(r) == ServiceAnswer.Permitted).ToList();
         var valid = active.Where(r => Accept(r) && r.Get(srcField) != "" && !Eq(r.Get(srcField), "any") && !Eq(r.Get(srcField), "all") && r.Get(dstField) != "" && !Eq(r.Get(dstField), "any") && !Eq(r.Get(dstField), "all")).ToList();
         var reverse = valid.GroupBy(r => (r.Get(srcField), r.Get(dstField), r.Get("Service"))).ToDictionary(g => g.Key, g => g.Select(r => r.Name).ToHashSet());
-        var bidirRules = zero.Where(r => reverse.TryGetValue((r.Get(dstField), r.Get(srcField), r.Get("Service")), out var names) && names.Any(n => n != r.Name)).ToList();
+        bool HasReverse(PolicyRule r) => reverse.TryGetValue((r.Get(dstField), r.Get(srcField), r.Get("Service")), out var names) && names.Any(n => n != r.Name);
+        var bidirRules = zero.Where(HasReverse).ToList();
         var undocRules = active.Where(r => Eq(r.Get("NIST Documented"), "no") || (!r.Fields.ContainsKey("NIST Documented") && r.Fields.ContainsKey("Description") && r.Get("Description") == "")).ToList();
 
         if (pa)
@@ -145,11 +322,11 @@ public static class ReviewEngine
 
         // Enterprise Extended Security Tables
         var quadAnyRules = active.Where(QuadAny).ToList();
-        var lateralDbRules = active.Where(r => Accept(r) && LateralAndDb.IsMatch(Svc(r))).ToList();
+        var lateralDbRules = active.Where(r => LateralDbService(r) == ServiceAnswer.Permitted).ToList();
         var zoneAnyRules = active.Where(ZoneAny).ToList();
         var negatedRules = active.Where(Negated).ToList();
         var broadSubnetRules = active.Where(BroadSubnet).ToList();
-        var appBypassRules = active.Where(r => Accept(r) && ((pa && Eq(r.Get("Application"), "any")) || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all"))).ToList();
+        var appBypassRules = active.Where(r => Accept(r) && ((pa && Eq(r.Get("Application"), "any")) || Eq(r.Get("Service"), "any") || Eq(r.Get("Service"), "all") || (!pa && EveryPort(r)))).ToList();
 
         tables["Quad-Any Rules"] = quadAnyRules;
         tables["Lateral & DB Ports"] = lateralDbRules;
@@ -172,6 +349,11 @@ public static class ReviewEngine
 
         var missingCounters = active.Where(r => !Zero(r) && Counter(Hit(r)) is null).ToList();
         var unknown = missingCounters.Count;
+        // What could hide a reverse-direction match: a reverse rule without a counter, or an unused rule (or its counterpart) with an unknown selector.
+        var uncountedReverse = missingCounters.Where(HasReverse).ToList();
+        bool UnknownSelector(PolicyRule r) => new[] { r.Get(srcField), r.Get(dstField), r.Get("Service") }.Any(v => v.Length == 0 || Eq(v, "unknown"));
+        var maybeUnused = active.Where(r => Zero(r) || Counter(Hit(r)) is null).ToList();
+        bool reverseUnknown = valid.Count > 0 && active.Count > 1 && (maybeUnused.Any(UnknownSelector) || (maybeUnused.Count > 0 && valid.Any(UnknownSelector)));
         if (unknown > 0)
             notes.Add($"Hit counters missing for {unknown} active rules; these were not labeled zero-hit.");
         var unknownStatus = rules.Count(r => !StatusKnown(r));
@@ -180,11 +362,11 @@ public static class ReviewEngine
         notes.Add("Shadow checks require input in evaluation order within one rulebase. All exported selectors must be covered by one earlier terminal rule. Unresolved groups, absent optional selectors and inherited rule ordering require manual review.");
 
         var bidirSet = bidirRules.Select(r => r.Position).ToHashSet();
-        var ruleFindings = BuildRuleFindings(rules, pa, Disabled, Active, Accept, QuadAny, Source, Destination, Service, Profile, Logs, Tags, Zero, ZoneAny, Negated, BroadSubnet, shadowByMap, bidirSet);
+        var ruleFindings = BuildRuleFindings(rules, pa, Disabled, Active, Accept, QuadAny, Source, Destination, Service, Profile, Logs, Tags, Zero, ZoneAny, Negated, BroadSubnet, AdminService, LateralDbService, CleartextService, shadowByMap, bidirSet);
 
         var report = new ReviewResult(site, input.Vendor, rules, metrics, tables, risk, notes, input.Nist, input.Cis);
         var compliance = Compliance.Evaluate(report);
-        var alerts = BuildAlerts(report, active, missingCounters);
+        var alerts = BuildAlerts(report, active, missingCounters, uncountedReverse, reverseUnknown, AdminService, LateralDbService, CleartextService, EveryPort);
         var scorecard = BuildScorecard(report, active, unknown);
         return report with
         {
@@ -213,6 +395,9 @@ public static class ReviewEngine
         Func<PolicyRule, bool> zoneAny,
         Func<PolicyRule, bool> negated,
         Func<PolicyRule, bool> broadSubnet,
+        Func<PolicyRule, ServiceAnswer> adminService,
+        Func<PolicyRule, ServiceAnswer> lateralDbService,
+        Func<PolicyRule, ServiceAnswer> cleartextService,
         Dictionary<int, PolicyRule> shadowByMap,
         HashSet<int> bidir)
     {
@@ -239,16 +424,19 @@ public static class ReviewEngine
             if (accept(r) && destination(r))
                 findings.Add("[HIGH] Unrestricted Destination Address (any/all): Permits traffic to any target IP without Layer-7 restriction.");
             if (accept(r) && service(r))
-                findings.Add("[HIGH] Unrestricted Service / Ports: Permits all ports or unpinned application-default with Application = any.");
+                findings.Add("[HIGH] Unrestricted Service / Ports: Permits all ports, every port of TCP or UDP, or unpinned application-default with Application = any.");
             if (profile(r))
                 findings.Add("[HIGH] Missing Threat Inspection Profile: Permit policy lacks AV, IPS, Anti-Spyware, or Deep Inspection profiles.");
             var svc = ServiceText(r, pa);
-            if (accept(r) && Cleartext.IsMatch(svc))
+            if (cleartextService(r) == ServiceAnswer.Permitted)
                 findings.Add($"[HIGH] Cleartext Protocol Permitted ({svc}): Unencrypted credentials/payloads exposed; migrate to TLS/SSH.");
-            if (accept(r) && LateralAndDb.IsMatch(svc))
+            if (lateralDbService(r) == ServiceAnswer.Permitted)
                 findings.Add($"[HIGH] Infrastructure / Database / SMB Exposure ({svc}): High-risk lateral movement or database port permitted.");
-            if (accept(r) && Admin.IsMatch(svc))
+            if (adminService(r) == ServiceAnswer.Permitted)
                 findings.Add($"[MEDIUM] Administrative Port Permitted ({svc}): Restrict management traffic to bastion/jump hosts with MFA.");
+            // The alerts name this rule as the reason they cannot pass, so the rule itself must not read as clean.
+            if (!service(r) && new[] { adminService(r), lateralDbService(r), cleartextService(r) }.Select(ServiceGapReason).FirstOrDefault(reason => reason is not null) is { } gap)
+                findings.Add($"[INFO] Service Exposure Not Determined ({svc}): the rule {gap}; check which administrative, database or cleartext services it permits.");
             if (zoneAny(r))
                 findings.Add("[MEDIUM] Any-Zone Selector: Source or Destination Zone is 'any'/'all', bypassing zone boundary enforcement.");
             if (negated(r))
@@ -295,7 +483,10 @@ public static class ReviewEngine
             : "[MEDIUM] Session Logging Disabled (logtraffic disable or not set): this rule's sessions are not logged.";
     }
 
-    private static List<SecurityAlert> BuildAlerts(ReviewResult report, List<PolicyRule> active, List<PolicyRule> missingCounters)
+    private static List<SecurityAlert> BuildAlerts(ReviewResult report, List<PolicyRule> active, List<PolicyRule> missingCounters,
+        List<PolicyRule> uncountedReverse, bool reverseUnknown,
+        Func<PolicyRule, ServiceAnswer> adminService, Func<PolicyRule, ServiceAnswer> lateralDbService, Func<PolicyRule, ServiceAnswer> cleartextService,
+        Func<PolicyRule, bool> everyPort)
     {
         int unknownHits = missingCounters.Count;
         bool pa = report.Vendor == FirewallVendor.PaloAlto;
@@ -306,6 +497,14 @@ public static class ReviewEngine
             return list.Count == 0 ? "None" : list.Count <= 15 ? string.Join(", ", list) : string.Join(", ", list.Take(15)) + $" (+{list.Count - 15} more)";
         }
 
+        // Why nothing was flagged although a rule may permit such a service; empty when the file answers the check.
+        string ServiceGap(List<PolicyRule> flagged, Func<PolicyRule, ServiceAnswer> answer) => flagged.Count > 0 ? "" :
+            string.Join("", permit.Select(r => (Rule: r, Reason: ServiceGapReason(answer(r)))).Where(x => x.Reason is not null)
+                .GroupBy(x => x.Reason, x => x.Rule).Select(g => $" Not a pass, a permit rule {g.Key}: {FormatRules(g)}."));
+        // Without an active rule there is no usage to judge, which is not the same as every rule being in use.
+        const string NoActiveRule = " Not a pass: there is no active rule to judge.";
+        var noActive = active.Count == 0 ? NoActiveRule : "";
+
         // Palo Alto: Application and URL Category narrow the any checks and name the real ports behind
         // application-default. When an export lacks them, a clean result would be a guess, so it is a gap instead.
         bool Unknown(string v) => v.Length == 0 || Eq(v, "unknown");
@@ -313,7 +512,7 @@ public static class ReviewEngine
         bool OpenOrUnknown(string v) => Eq(v, "any") || Unknown(v);
         bool AppUrlGap(PolicyRule r) => pa && OpenOrUnknown(r.Get("Application")) && OpenOrUnknown(r.Get("URL Category")) &&
             (Unknown(r.Get("Application")) || Unknown(r.Get("URL Category")));
-        bool ServiceOpen(PolicyRule r) => AnyValue(r.Get("Service")) || (pa && Eq(r.Get("Service"), "application-default"));
+        bool ServiceOpen(PolicyRule r) => AnyValue(r.Get("Service")) || everyPort(r) || (pa && Eq(r.Get("Service"), "application-default"));
         var srcField = pa ? "Source Address" : "Source";
         var dstField = pa ? "Destination Address" : "Destination";
         // An unknown source, destination or service could be any; a blank or missing cell is a gap, not a narrow rule.
@@ -380,22 +579,24 @@ public static class ReviewEngine
             svcGap);
 
         var admin = report.Tables["Admin Ports"];
+        var adminGap = ServiceGap(admin, adminService);
         AddRuleAlert("ALT-NET-005", "High", "Service exposure", "Administrative service permitted", admin,
-            $"Permit rules referencing management services or associated ports: {admin.Count}.",
+            $"Permit rules referencing management services or associated ports: {admin.Count}.{adminGap}",
             "Management services can be reachable from unintended clients when source and zone restrictions are too broad.",
             "Check the source networks, bastion hosts and authentication controls for each match.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
             pa ? "Service and Application (22, 3389, 5900, 5985, 5986, 8443, ssh, rdp, winrm, vnc)" : "Service (22, 3389, 5900, 5985, 5986, 8443, ssh, rdp, winrm, vnc)",
-            appGap);
+            adminGap.Length > 0);
 
         var latDb = report.Tables["Lateral & DB Ports"];
+        var latDbGap = ServiceGap(latDb, lateralDbService);
         AddRuleAlert("ALT-NET-006", "High", "Service exposure", "Database or infrastructure service permitted", latDb,
-            $"Permit rules referencing database, file-sharing or infrastructure services: {latDb.Count}.",
+            $"Permit rules referencing database, file-sharing or infrastructure services: {latDb.Count}.{latDbGap}",
             "Access from an unintended network can expose data or administrative interfaces.",
             "Verify the initiating application, destination server and approved service for each rule.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
             pa ? "Service and Application (SMB/445, RPC/135, NetBIOS, LDAP/389, MSSQL, MySQL, PostgreSQL, Oracle, Redis, NFS)" : "Service (SMB/445, RPC/135, NetBIOS, LDAP/389, MSSQL, MySQL, PostgreSQL, Oracle, Redis, NFS)",
-            appGap);
+            latDbGap.Length > 0);
 
         var zoneAny = report.Tables["Zone Any Rules"];
         AddRuleAlert("ALT-NET-007", "High", "Access scope", "Wildcard zone or interface", zoneAny,
@@ -426,13 +627,14 @@ public static class ReviewEngine
             profUnknown);
 
         var clear = report.Tables["Cleartext Protocols"];
+        var clearGap = ServiceGap(clear, cleartextService);
         AddRuleAlert("ALT-THR-002", "High", "Service exposure", "Potential cleartext service", clear,
-            $"Permit rules referencing services or ports associated with cleartext traffic: {clear.Count}.",
+            $"Permit rules referencing services or ports associated with cleartext traffic: {clear.Count}.{clearGap}",
             "Port and service names alone cannot establish whether a session used encryption.",
             "Verify the protocol version and encryption in traffic evidence before changing the rule.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
             pa ? "Service and Application (http, ftp, telnet, tftp, pop3, imap, snmp, ports 21, 23, 69, 80, 110, 143, 161)" : "Service (http, ftp, telnet, tftp, pop3, imap, snmp, ports 21, 23, 69, 80, 110, 143, 161)",
-            appGap);
+            clearGap.Length > 0);
 
         var appBypass = report.Tables["App-ID Bypass"];
         AddRuleAlert("ALT-THR-003", "Medium", "Traffic inspection", "Broad application or service match", appBypass,
@@ -453,21 +655,25 @@ public static class ReviewEngine
             shadowGap);
 
         var bidir = report.Tables["Bi-Directional Duplicates"];
+        var bidirGap = bidir.Count > 0 ? "" : noActive +
+            (uncountedReverse.Count > 0 ? $" Not a pass, a rule with a reverse match has no usable hit counter: {FormatRules(uncountedReverse)}." : "") +
+            (reverseUnknown ? " Not a pass: a rule with an unknown source, destination or service could be a reverse match." : "");
         AddRuleAlert("ALT-HYG-002", "Medium", "Rule lifecycle", "Zero-hit reverse-direction candidate", bidir,
-            $"Zero-hit rules with a reverse address match and the same service: {bidir.Count}.",
+            $"Zero-hit rules with a reverse address match and the same service: {bidir.Count}.{bidirGap}",
             "A reverse rule can authorize new sessions in the opposite direction.",
             "Confirm whether reverse initiation is required and check the counter observation period.",
             pa ? "show rule-hit-count vsys vsys-name vsys1 rule-base security rules all" : "diagnose firewall iprope show 100004",
-            "Source, Destination, Service, Hit Count");
+            "Source, Destination, Service, Hit Count",
+            bidirGap.Length > 0);
 
         var zero = report.Tables["Zero Hit Rules"];
         AddRuleAlert("ALT-HYG-003", "Medium", "Rule lifecycle", "Active rule with zero recorded hits", zero,
-            unknownHits > 0 ? $"{zero.Count} zero-hit rule(s) identified ({unknownHits} active rules missing hit counter telemetry)." : $"{zero.Count} active rule(s) have 0 recorded hits.",
+            unknownHits > 0 ? $"{zero.Count} zero-hit rule(s) identified ({unknownHits} active rules missing hit counter telemetry)." : $"{zero.Count} active rule(s) have 0 recorded hits.{noActive}",
             "A zero counter can reflect a recent reset or infrequent traffic.",
             "Check the collection window, counter resets and business owner before retiring a rule.",
             pa ? "show rule-hit-count vsys vsys-name vsys1 rule-base security rules all" : "diagnose firewall iprope show 100004",
             pa ? "Rule Usage Hit Count, Last Hit Date" : "Hit Count",
-            unknownHits > 0 && zero.Count == 0);
+            active.Count == 0 || (unknownHits > 0 && zero.Count == 0));
 
         var undoc = pa ? report.Tables["NIST Violations"] : report.Tables["Undocumented Rules"];
         var undocMissing = active.All(r => !r.Fields.ContainsKey("NIST Documented") && !r.Fields.ContainsKey("Description"));
@@ -535,8 +741,8 @@ public static class ReviewEngine
             "Policy name, disabled flag or status, rule position");
 
         alerts.Add(new("ALT-EVD-001", "Medium", "Evidence quality", "Rule usage counter unavailable",
-            unknownHits > 0 ? "Needs evidence" : "Pass", unknownHits, FormatRules(missingCounters),
-            $"Active policies without an interpretable usage counter: {unknownHits}.",
+            unknownHits > 0 || active.Count == 0 ? "Needs evidence" : "Pass", unknownHits, FormatRules(missingCounters),
+            $"Active policies without an interpretable usage counter: {unknownHits}.{noActive}",
             "Usage-based cleanup decisions need a counter and an observation window.",
             "Collect scoped rule usage with the capture time and counter reset history.",
             pa ? "show rule-hit-count vsys vsys-name vsys1 rule-base security rules all" : "Export policy hit counters for the relevant VDOM.",

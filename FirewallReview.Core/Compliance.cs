@@ -95,8 +95,10 @@ public static class Compliance
         var dstZone = pa ? "Destination Zone" : "To";
         Check("NET-01", "Network", permit, r => Is(r.Get(source), "any", "all", "0.0.0.0/0", "::/0") || Is(r.Get(dest), "any", "all", "0.0.0.0/0", "::/0"), [source, dest, "Action"],
             "Validate business need; narrow permitted sources/destinations and document exceptions.", "Broad access is a review finding, not proof of a standards violation.");
-        // Same reading as ALT-NET-004: on Palo Alto, application-default with any application is as open as service any.
-        Check("NET-02", "Network", permit, r => Is(r.Get("Service"), "any", "all") || (pa && Is(r.Get("Service"), "application-default") && Is(r.Get("Application"), "any")), pa ? ["Service", "Application", "Action"] : ["Service", "Action"], "Restrict services to approved protocols and ports.", "Named service groups need object definitions for full coverage.");
+        // One reading of the services for NET-02 and the service checks below.
+        var answers = ReviewEngine.ReadServices(permit, pa);
+        // Same reading as ALT-NET-004: a service for every TCP or UDP port is a broad one, and on Palo Alto, application-default with any application is as open as service any.
+        Check("NET-02", "Network", permit, r => Is(r.Get("Service"), "any", "all") || ((answers[r.Position].EveryPort || (pa && Is(r.Get("Service"), "application-default"))) && (!pa || Is(r.Get("Application"), "any"))), pa ? ["Service", "Application", "Action"] : ["Service", "Action"], "Restrict services to approved protocols and ports.", "Named service groups need object definitions for full coverage.");
         var log = pa ? "Options" : "Log";
         Check("LOG-01", "Logging", active, r => (r.Fields.ContainsKey(log) && Is(r.Get(log), "", "none", "disabled", "disable", "utm")) || (pa && Is(r.Get("Log At Session End"), "no")), [log],
             "Enable appropriate session logging and forwarding; verify receipt and retention in the log platform.", "A configured profile does not prove successful log delivery or retention.");
@@ -105,12 +107,14 @@ public static class Compliance
             "Apply appropriate inspection profiles or record an approved exception.", "Profile names alone do not validate profile content.");
         // Palo Alto service checks read Service plus Application, so a missing Application is missing evidence.
         string[] serviceFields = pa ? ["Service", "Application"] : ["Service"];
-        Check("ENC-01", "Crypto", permit, r => ReviewEngine.Cleartext.IsMatch(ReviewEngine.ServiceText(r, pa)), serviceFields,
-            "Replace cleartext protocols or document required protected transport and compensating controls.", "Service-name heuristic; encrypted tunnels and custom objects require review.");
-        Check("NET-05", "Network", permit, r => ReviewEngine.Admin.IsMatch(ReviewEngine.ServiceText(r, pa)), [.. serviceFields, source, dest],
-            "Restrict administrative services (SSH, RDP, WinRM, VNC) to bastion/jump hosts with MFA.", "Administrative port exposure increases lateral movement and brute-force risk.");
-        Check("NET-06", "Network", permit, r => ReviewEngine.LateralAndDb.IsMatch(ReviewEngine.ServiceText(r, pa)), [.. serviceFields, source, dest],
-            "Isolate database, directory and file-sharing protocols (SMB, RPC, SQL, LDAP, NFS) to strictly scoped application tiers.", "Direct cross-zone database or SMB access enables ransomware propagation and data exfiltration.");
+        // Same reading as ALT-NET-005, ALT-NET-006 and ALT-THR-002, so a control never contradicts its alert.
+        static bool Undecided(ReviewEngine.ServiceAnswer answer) => answer is not (ReviewEngine.ServiceAnswer.Permitted or ReviewEngine.ServiceAnswer.NotPermitted);
+        Check("ENC-01", "Crypto", permit, r => answers[r.Position].Cleartext == ReviewEngine.ServiceAnswer.Permitted, serviceFields,
+            "Replace cleartext protocols or document required protected transport and compensating controls.", "Service-name heuristic; encrypted tunnels and custom objects require review.", r => Undecided(answers[r.Position].Cleartext));
+        Check("NET-05", "Network", permit, r => answers[r.Position].Admin == ReviewEngine.ServiceAnswer.Permitted, [.. serviceFields, source, dest],
+            "Restrict administrative services (SSH, RDP, WinRM, VNC) to bastion/jump hosts with MFA.", "Administrative port exposure increases lateral movement and brute-force risk.", r => Undecided(answers[r.Position].Admin));
+        Check("NET-06", "Network", permit, r => answers[r.Position].LateralAndDb == ReviewEngine.ServiceAnswer.Permitted, [.. serviceFields, source, dest],
+            "Isolate database, directory and file-sharing protocols (SMB, RPC, SQL, LDAP, NFS) to strictly scoped application tiers.", "Direct cross-zone database or SMB access enables ransomware propagation and data exfiltration.", r => Undecided(answers[r.Position].LateralAndDb));
         Check("NET-07", "Network", permit, r => Is(r.Get(srcZone), "any", "all") || Is(r.Get(dstZone), "any", "all") || Is(r.Get("Negate Source"), "yes", "true", "enable") || Is(r.Get("Negate Destination"), "yes", "true", "enable"), pa ? [srcZone, dstZone, "Negate Source", "Negate Destination"] : [srcZone, dstZone],
             "Bind policies to explicit security zones/interfaces and replace negated permit selectors with positive allowlists.", "Any-zone policies and negated address selectors bypass zone-based segmentation boundaries.");
         var zeroPositions = report.Tables["Zero Hit Rules"].Select(r => r.Position).ToHashSet();

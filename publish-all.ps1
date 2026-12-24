@@ -20,14 +20,17 @@ $AppTitle = "Firewall Rule Review"
 
 if (-not $Version) {
     [xml]$project = Get-Content $ProjectFile -Raw
-    $Version = [string]$project.Project.PropertyGroup.Version
+    # Only one of the property groups names the version; the others add spaces.
+    $Version = ([string]$project.Project.PropertyGroup.Version).Trim()
 }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "Invalid release version '$Version'." }
 
 function Get-DotNet {
-    $candidates = @((Get-Command dotnet -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
-        (Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"),
-        (Join-Path $env:ProgramFiles "dotnet\dotnet.exe")) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+    $candidates = @(Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+    # The usual Windows folders; these variables do not exist on Linux or macOS.
+    if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe" }
+    if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "dotnet\dotnet.exe" }
+    $candidates = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
     foreach ($candidate in $candidates) {
         $sdks = & $candidate --list-sdks 2>$null
         if ($sdks -match '^10\.') { return $candidate }
@@ -116,6 +119,11 @@ if ($buildWin) {
     if (Test-Path $winZip) { Remove-Item -Force $winZip }
     Compress-Archive -Path "$winDir\*" -DestinationPath $winZip -CompressionLevel Optimal
     Add-Result "Windows x64 (.zip)" $winZip
+
+    # The single-file program is also a download of its own.
+    $winExe = Join-Path $DistDir "$ExeBase.exe"
+    Copy-Item (Join-Path $winDir "$ExeBase.exe") -Destination $winExe -Force
+    Add-Result "Windows x64 (.exe)" $winExe
 
     $iscc = Get-InnoCompiler
     if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) not found; the Windows installer and update manifest need it." }

@@ -123,56 +123,59 @@
         </Grid>
 
         <!-- Main Navigation Host inside LayoutTransformControl for crisp Skia DPI scaling -->
-        <LayoutTransformControl Grid.Row="1">
-            <LayoutTransformControl.LayoutTransform>
-                <ScaleTransform ScaleX="{Binding UiScale}" ScaleY="{Binding UiScale}"/>
-            </LayoutTransformControl.LayoutTransform>
-            <ui:NavigationView x:Name="RootNavigation"
-                               PaneDisplayMode="Left"
-                               CompactPaneLength="48"
-                               OpenPaneLength="220"
-                               IsPaneOpen="True"
-                               IsPaneToggleButtonVisible="False"
-                               IsBackButtonVisible="False"
-                               IsSettingsVisible="False">
-                <!-- One entry per page, in review order: read the rules, triage alerts, map to frameworks, hand over. -->
-                <ui:NavigationView.MenuItems>
-                    <ui:NavigationViewItem Content="Rules" Tag="Tab:0">
-                        <ui:NavigationViewItem.IconSource>
-                            <ui:SymbolIconSource Symbol="List"/>
-                        </ui:NavigationViewItem.IconSource>
-                    </ui:NavigationViewItem>
-                    <ui:NavigationViewItem Content="Review alerts" Tag="Tab:3">
-                        <ui:NavigationViewItem.IconSource>
-                            <ui:SymbolIconSource Symbol="Important"/>
-                        </ui:NavigationViewItem.IconSource>
-                    </ui:NavigationViewItem>
-                    <ui:NavigationViewItem Content="Compliance" Tag="Tab:1">
-                        <ui:NavigationViewItem.IconSource>
-                            <ui:SymbolIconSource Symbol="Accept"/>
-                        </ui:NavigationViewItem.IconSource>
-                    </ui:NavigationViewItem>
-                    <ui:NavigationViewItem Content="Reports" Tag="Tab:4">
-                        <ui:NavigationViewItem.IconSource>
-                            <ui:SymbolIconSource Symbol="Save"/>
-                        </ui:NavigationViewItem.IconSource>
-                    </ui:NavigationViewItem>
-                    <ui:NavigationViewItem Content="Evidence guide" Tag="Tab:2">
-                        <ui:NavigationViewItem.IconSource>
-                            <ui:SymbolIconSource Symbol="Document"/>
-                        </ui:NavigationViewItem.IconSource>
-                    </ui:NavigationViewItem>
-                </ui:NavigationView.MenuItems>
+        <!-- The Canvas keeps the top left corner in view when the window is smaller than the layout. -->
+        <Canvas Grid.Row="1" ClipToBounds="True">
+            <LayoutTransformControl>
+                <LayoutTransformControl.LayoutTransform>
+                    <ScaleTransform ScaleX="{Binding UiScale}" ScaleY="{Binding UiScale}"/>
+                </LayoutTransformControl.LayoutTransform>
+                <ui:NavigationView x:Name="RootNavigation"
+                                   PaneDisplayMode="Left"
+                                   CompactPaneLength="48"
+                                   OpenPaneLength="220"
+                                   IsPaneOpen="True"
+                                   IsPaneToggleButtonVisible="False"
+                                   IsBackButtonVisible="False"
+                                   IsSettingsVisible="False">
+                    <!-- One entry per page, in review order: read the rules, triage alerts, map to frameworks, hand over. -->
+                    <ui:NavigationView.MenuItems>
+                        <ui:NavigationViewItem Content="Rules" Tag="Tab:0">
+                            <ui:NavigationViewItem.IconSource>
+                                <ui:SymbolIconSource Symbol="List"/>
+                            </ui:NavigationViewItem.IconSource>
+                        </ui:NavigationViewItem>
+                        <ui:NavigationViewItem Content="Review alerts" Tag="Tab:3">
+                            <ui:NavigationViewItem.IconSource>
+                                <ui:SymbolIconSource Symbol="Important"/>
+                            </ui:NavigationViewItem.IconSource>
+                        </ui:NavigationViewItem>
+                        <ui:NavigationViewItem Content="Compliance" Tag="Tab:1">
+                            <ui:NavigationViewItem.IconSource>
+                                <ui:SymbolIconSource Symbol="Accept"/>
+                            </ui:NavigationViewItem.IconSource>
+                        </ui:NavigationViewItem>
+                        <ui:NavigationViewItem Content="Reports" Tag="Tab:4">
+                            <ui:NavigationViewItem.IconSource>
+                                <ui:SymbolIconSource Symbol="Save"/>
+                            </ui:NavigationViewItem.IconSource>
+                        </ui:NavigationViewItem>
+                        <ui:NavigationViewItem Content="Evidence guide" Tag="Tab:2">
+                            <ui:NavigationViewItem.IconSource>
+                                <ui:SymbolIconSource Symbol="Document"/>
+                            </ui:NavigationViewItem.IconSource>
+                        </ui:NavigationViewItem>
+                    </ui:NavigationView.MenuItems>
 
-                <ui:NavigationView.FooterMenuItems>
-                    <ui:NavigationViewItem Content="About" Tag="About">
-                        <ui:NavigationViewItem.IconSource>
-                            <ui:SymbolIconSource Symbol="Help"/>
-                        </ui:NavigationViewItem.IconSource>
-                    </ui:NavigationViewItem>
-                </ui:NavigationView.FooterMenuItems>
-            </ui:NavigationView>
-        </LayoutTransformControl>
+                    <ui:NavigationView.FooterMenuItems>
+                        <ui:NavigationViewItem Content="About" Tag="About">
+                            <ui:NavigationViewItem.IconSource>
+                                <ui:SymbolIconSource Symbol="Help"/>
+                            </ui:NavigationViewItem.IconSource>
+                        </ui:NavigationViewItem>
+                    </ui:NavigationView.FooterMenuItems>
+                </ui:NavigationView>
+            </LayoutTransformControl>
+        </Canvas>
 
         <!-- Compact Footer Status Strip -->
         <Border Grid.Row="2" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource DividerStrokeColorDefaultBrush}" Padding="16,4">

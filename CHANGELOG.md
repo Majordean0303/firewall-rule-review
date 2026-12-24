@@ -33,6 +33,7 @@ The same file can give different results than in 2.2.0. Where 2.2.0 passed a che
 - Suggested report file names no longer contain characters that Windows, macOS or Linux refuse.
 - The app asks for hit counters only when an active rule lacks one.
 - macOS shows the right version number.
+- In a window smaller than the page layout, the menu and the top left of the page stay in view instead of being cut off on both sides.
 
 ## [2.2.0] - 2026-12-15
 

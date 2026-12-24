@@ -21,9 +21,13 @@ public class MenuButtonTests
         try
         {
             window.Show();
-            window.Width = window.MinWidth;
-            window.Height = window.MinHeight;
+            // The window takes its opening size first; a size set before that is lost.
             Settle(window);
+            window.Width = 560;
+            window.Height = 360;
+            Settle(window);
+
+            Assert.True(window.ClientSize.Width < 1000 && window.ClientSize.Height < 600, $"Not a small window: {window.ClientSize}");
 
             var button = window.FindControl<Button>("PaneToggleButton")!;
             var menu = window.FindControl<NavigationView>("RootNavigation")!;
@@ -64,9 +68,12 @@ public class MenuButtonTests
         var page = Area((Control)menu.Content!, window);
         var entries = menu.GetVisualDescendants().OfType<NavigationViewItem>().Where(i => i.IsEffectivelyVisible).ToList();
         Assert.NotEmpty(entries);
+        Assert.True(page.Left >= 0 && page.Top >= button.Bottom, $"The page {page} starts outside its place in the window");
+        // The menu template lets an entry overhang its pane by a pixel.
         Assert.All(entries, entry =>
         {
             var area = Area(entry, window);
+            Assert.True(area.Left >= -1.5, $"Menu entry '{entry.Content}' {area} is cut off at the left edge of the window");
             Assert.True(area.Right <= page.Left + 0.5, $"Menu entry '{entry.Content}' {area} covers the page {page}");
             Assert.True(area.Top >= button.Bottom, $"Menu entry '{entry.Content}' {area} is under the menu button {button}");
         });

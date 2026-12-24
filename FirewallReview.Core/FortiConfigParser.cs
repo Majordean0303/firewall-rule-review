@@ -198,7 +198,7 @@ public static class FortiConfigParser
         }
     }
 
-    private static readonly string[] UserKeys = ["users", "groups"];
+    private static readonly string[] UserKeys = ["users", "groups", "fsso-groups"];
     private static readonly string[] InspectionKeys = ["av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-group"];
     private static readonly string[] OtherProfileKeys = ["dnsfilter-profile", "emailfilter-profile", "spamfilter-profile", "dlp-profile", "dlp-sensor", "file-filter-profile",
         "waf-profile", "virtual-patch-profile", "videofilter-profile", "casb-profile", "ssh-filter-profile", "voip-profile", "icap-profile", "sctp-filter-profile", "diameter-filter-profile"];
@@ -546,12 +546,14 @@ public static class FortiConfigParser
                 ["Destination Address6"] = policy.Get("dstaddr6", ""),
                 ["Source User"] = UserKeys.Any(policy.Has) ? Combined(UserKeys) : policy.OrDefault("users", "any"),
                 ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate" }.Any(k => policy.Get(k, "disable") is "enable" or "unknown")
+                    // The default 0 sets no condition.
+                    || new[] { "reputation-minimum", "reputation-minimum6" }.Any(k => policy.Get(k, "0") != "0")
                     // A line that could not be read may hold a condition.
                     || policy.Incomplete ? "yes" : "no",
                 ["Service"] = policy.Get("service"),
                 ["Schedule"] = policy.Get("schedule"),
-                ["Negate Source"] = Negated("srcaddr-negate"),
-                ["Negate Destination"] = Negated("dstaddr-negate"),
+                ["Negate Source"] = Negated("srcaddr-negate", "srcaddr6-negate"),
+                ["Negate Destination"] = Negated("dstaddr-negate", "dstaddr6-negate"),
                 ["Security Profiles"] = inspection,
                 ["Log"] = policy.Get("logtraffic") == "disable" ? "disabled" : policy.Get("logtraffic"),
                 ["Hit Count"] = "unknown",

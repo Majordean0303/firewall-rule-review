@@ -20,10 +20,21 @@
               PointerPressed="OnTitleBarPointerPressed"
               DoubleTapped="OnTitleBarDoubleTapped">
 
-            <!-- App Icon & Title -->
-            <Grid x:Name="TitleBarLeadingContent" Grid.Column="0" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="16,0,0,0">
-                <Image Source="/Assets/app_64.png" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+            <!-- Menu button, app icon & title -->
+            <Grid x:Name="TitleBarLeadingContent" Grid.Column="0" ColumnDefinitions="Auto,Auto,*" VerticalAlignment="Center" Margin="16,0,0,0">
+                <Button x:Name="PaneToggleButton" Grid.Column="0" Click="OnPaneToggleClick"
+                        Width="32" Height="28" MinWidth="0" MinHeight="0" Padding="0" Margin="0,0,6,0"
+                        Background="Transparent" BorderThickness="0" CornerRadius="6"
+                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Open or close the menu"
+                        ToolTip.Tip="Open or close the menu">
+                    <Path Data="M 1,2 H 13 M 1,6 H 13 M 1,10 H 13"
+                          Stroke="{Binding $parent[Button].Foreground}" StrokeThickness="1.3"
+                          Width="14" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Button>
+                <Image Grid.Column="1" Source="/Assets/app_64.png" Width="20" Height="20" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="2" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
                            Text="{Binding ApplicationTitle}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
             </Grid>
 
@@ -121,6 +132,8 @@
                                CompactPaneLength="48"
                                OpenPaneLength="220"
                                IsPaneOpen="True"
+                               IsPaneToggleButtonVisible="False"
+                               IsBackButtonVisible="False"
                                IsSettingsVisible="False">
                 <!-- One entry per page, in review order: read the rules, triage alerts, map to frameworks, hand over. -->
                 <ui:NavigationView.MenuItems>

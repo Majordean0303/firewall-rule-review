@@ -273,4 +273,36 @@ public class ReviewFlowTests
         }
         finally { window.Close(); }
     }
+
+    /// <summary>Every secret is invented. The Evidence pane and "Copy evidence" show this text.</summary>
+    [AvaloniaTheory]
+    [InlineData("password for site A is Zebratwo, for site B is Zebrathree")]
+    [InlineData("PSK used is Zebra")]
+    [InlineData("PSK\nZebra")]
+    [InlineData("PresharedKey = Zebra")]
+    [InlineData("Zebra is the PSK")]
+    public async Task Evidence_hides_the_secret_of_a_comment_and_keeps_the_other_fields(string comment)
+    {
+        var csv = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        await File.WriteAllTextAsync(csv, "Name,Source Address,Destination Address,Service,Action,URL Category,Description,Tags\n" +
+            $"Password reset portal,192.0.2.1,198.51.100.1,tcp-443,allow,any,\"{comment}\",last field\n");
+        try
+        {
+            var model = new MainViewModel();
+            await model.LoadAsync(csv);
+            var evidence = Assert.Single(model.Rows).Evidence;
+            Assert.DoesNotContain("Zebra", evidence);
+            Assert.Contains("[REDACTED]", evidence);
+            Assert.Contains("Name: Password reset portal", evidence);
+            Assert.Contains("Tags: last field", evidence);
+
+            // Text that did not come through an import is hidden here too.
+            var rule = new FirewallReview.Core.PolicyRule(1, new() { ["Name"] = "Password reset portal", ["Description"] = comment, ["Service"] = "tcp-443" });
+            var direct = new RuleRow(rule, "High", FirewallReview.Core.FirewallVendor.PaloAlto, ["[HIGH] Broad rule"]).Evidence;
+            Assert.DoesNotContain("Zebra", direct);
+            Assert.Contains("Service: tcp-443", direct);
+            Assert.Contains("[HIGH] Broad rule", direct);
+        }
+        finally { File.Delete(csv); }
+    }
 }

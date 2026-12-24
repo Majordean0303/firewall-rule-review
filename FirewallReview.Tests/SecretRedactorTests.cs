@@ -106,7 +106,23 @@ public class SecretRedactorTests
         }
         """).Rules).Get("Description");
 
-    private static string[] Imported(string text) => [Forti(text), Palo(text)];
+    private static async Task<List<PolicyRule>> CsvRules(params string[] descriptions)
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        try
+        {
+            await File.WriteAllTextAsync(path, "Name,Source Address,Destination Address,Service,Action,URL Category,Description\n" +
+                string.Concat(descriptions.Select((d, i) => $"r{i},192.0.2.1,198.51.100.1,tcp-443,allow,any,\"{d.Replace("\"", "\"\"")}\"\n")));
+            return (await PolicyReader.ReadAsync(path)).Rules;
+        }
+        finally { File.Delete(path); }
+    }
+
+    private static async Task<string> Csv(string description) => Assert.Single(await CsvRules(description)).Get("Description");
+
+    /// <summary>The comment as each import stores it. A Palo Alto capture is read line by line, so a comment of several lines only fits the other two.</summary>
+    private static async Task<string[]> Imported(string text) =>
+        text.Contains('\n') ? [Forti(text), await Csv(text)] : [Forti(text), Palo(text), await Csv(text)];
 
     [Theory]
     [InlineData("PSK = Zebra")]
@@ -186,14 +202,67 @@ public class SecretRedactorTests
     [InlineData("passwords: Zebra, Zebra")]
     [InlineData("PSK site A: Zebra, site B: Zebra")]
     [InlineData("password: ops Zebra42! then Zebra43!")]
-    public void A_secret_in_a_rule_comment_is_hidden_in_every_form(string text)
+    // Secrets that stayed readable after the first attempt.
+    [InlineData("password for site A is Zebratwo, for site B is Zebrathree")]
+    [InlineData("PSK used is Zebra")]
+    [InlineData("PSK needed is Zebra")]
+    [InlineData("PSK set is Zebra")]
+    [InlineData("PSK given is Zebra")]
+    [InlineData("PSK since May is Zebra")]
+    [InlineData("PSK with the partner is Zebra")]
+    [InlineData("PresharedKey = Zebra")]
+    [InlineData("PreSharedKey Zebra")]
+    [InlineData("preshared key: Zebra")]
+    [InlineData("pre shared key Zebra")]
+    [InlineData("pass phrase: Zebra")]
+    [InlineData("pass phrase Zebra")]
+    [InlineData("pass-word Zebra")]
+    [InlineData("PSK A is Zebra and B is Zebra")]
+    [InlineData("PSK = \"Zebra\", \"Zebra\"")]
+    [InlineData("PSK\nZebra")]
+    [InlineData("password\nZebra")]
+    [InlineData("password:\n\nZebra")]
+    [InlineData("Tunnel to branch\nPSK\nfor site B\nZebra")]
+    [InlineData("Tunnel to branch, PSK = Zebra until May")]
+    // An ordinary word after the secret word, but the secret follows later.
+    [InlineData("password reset portal: Zebra")]
+    [InlineData("password policy is Zebra")]
+    [InlineData("password reset to Zebra")]
+    [InlineData("password reset \"Zebra\"")]
+    [InlineData("password rotation Zebra42")]
+    [InlineData("password vault - Zebra")]
+    [InlineData("key account Contoso, PSK Zebra")]
+    [InlineData("community server, password reset portal, PSK Zebra")]
+    // The secret comes first.
+    [InlineData("Zebra is the PSK")]
+    [InlineData("Zebra is the PSK for site B")]
+    [InlineData("Zebra is our new tunnel password")]
+    [InlineData("Zebra = PSK")]
+    [InlineData("Zebra (PSK)")]
+    [InlineData("Tunnel to branch, use Zebra as pre-shared key")]
+    [InlineData("Zebra42 PSK")]
+    [InlineData("use \"Zebra\" PSK")]
+    [InlineData("\"Zebra\" PSK for site B")]
+    [InlineData("Zebra: PSK of site B")]
+    // The secret is joined to the secret word.
+    [InlineData("PSK-Zebra")]
+    [InlineData("password_Zebra")]
+    [InlineData("vpnpasswordZebra")]
+    [InlineData("adminpass: Zebra")]
+    [InlineData("pskZebra")]
+    // Device commands pasted into a comment.
+    [InlineData("snmp-server user monitor v3group v3 auth sha Zebra1 priv aes 128 Zebra2")]
+    [InlineData("tacacs-server host 192.0.2.5 key 7 Zebra")]
+    [InlineData("-----BEGIN RSA PRIVATE KEY----- Zebra -----END RSA PRIVATE KEY-----")]
+    [InlineData("authpwd Zebra privpwd Zebra")]
+    public async Task A_secret_in_a_rule_comment_is_hidden_in_every_form(string text)
     {
-        foreach (var shown in Imported(text))
+        foreach (var shown in await Imported(text))
         {
             Assert.DoesNotContain("zebra", shown, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("[REDACTED]", shown);
-            // The reports redact the imported text once more; that must not change it.
-            Assert.Equal(shown, SecretRedactor.Redact(shown));
+            // A report that was exported and imported again shows the same text.
+            Assert.Equal(shown, await Csv(shown));
         }
     }
 
@@ -208,21 +277,48 @@ public class SecretRedactorTests
     [InlineData("Community health portal")]
     [InlineData("Password policy change, approved by the owner")]
     [InlineData("secrets management and token service")]
-    [InlineData("The password is stored in the vault")]
-    [InlineData("password is required")]
+    [InlineData("Password reset portal, second line")]
+    [InlineData("password-reset portal")]
+    [InlineData("passwordless access for staff")]
+    [InlineData("Reset the password")]
+    [InlineData("Pass through traffic for the lab")]
+    [InlineData("SSL bypass: update servers")]
+    [InlineData("Secretary office in Turkey")]
     [InlineData("Passphrase rotation every year")]
     [InlineData("monkey: zoo network")]
     [InlineData("Web access for branch, ticket CHG0012345, 10.20.30.40")]
-    public void Ordinary_words_in_a_rule_comment_survive(string text) =>
-        Assert.All(Imported(text), shown => Assert.Equal(text, shown));
+    public async Task Ordinary_words_in_a_rule_comment_survive(string text) =>
+        Assert.All(await Imported(text), shown => Assert.Equal(text, shown));
+
+    [Theory]
+    [InlineData("The password is stored in the vault", "The password [REDACTED]")]
+    [InlineData("password is required", "password [REDACTED]")]
+    public async Task A_sentence_that_may_name_the_secret_is_hidden_from_the_secret_word_on(string text, string expected) =>
+        Assert.All(await Imported(text), shown => Assert.Equal(expected, shown));
 
     [Fact]
-    public void The_text_around_a_secret_stays_readable()
+    public async Task The_text_before_a_secret_stays_readable_and_all_after_it_is_hidden()
     {
-        Assert.All(Imported("Tunnel to branch, PSK = Zebra until May, owner: ops, ticket CHG0012345"),
-            shown => Assert.Equal("Tunnel to branch, PSK = [REDACTED] until May, owner: ops, ticket CHG0012345", shown));
-        Assert.All(Imported("password \"Zebra Zebra\" for the \"old\" tunnel, sorry"),
-            shown => Assert.Equal("password [REDACTED] for the \"old\" tunnel, sorry", shown));
+        Assert.All(await Imported("Tunnel to branch, PSK = Zebra until May, owner: ops, ticket CHG0012345"),
+            shown => Assert.Equal("Tunnel to branch, PSK [REDACTED]", shown));
+        Assert.All(await Imported("password \"Zebra Zebra\" for the \"old\" tunnel, sorry"),
+            shown => Assert.Equal("password [REDACTED]", shown));
+        Assert.All(await Imported("Zebra is the PSK"), shown => Assert.Equal("[REDACTED]", shown));
+    }
+
+    [Fact]
+    public async Task Users_that_differ_stay_different_so_no_rule_looks_shadowed()
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        try
+        {
+            await File.WriteAllTextAsync(path, "Name,Source Address,Destination Address,Service,Action,URL Category,Source User\n" +
+                "r1,192.0.2.1,198.51.100.1,tcp-443,allow,any,password-admins\nr2,192.0.2.1,198.51.100.1,tcp-443,allow,any,password-auditors\n");
+            var report = ReviewEngine.Analyze(await PolicyReader.ReadAsync(path), "Test");
+            Assert.Equal(["password-admins", "password-auditors"], report.Rules.Select(r => r.Get("Source User")));
+            Assert.Empty(report.Tables["Shadowed Rules"]);
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]
@@ -250,9 +346,117 @@ public class SecretRedactorTests
     }
 
     [Fact]
-    public void Long_comments_are_redacted_without_a_timeout()
+    public async Task No_report_type_shows_a_secret_of_a_comment()
     {
-        foreach (var part in new[] { "password ", "key for ", "psk ", "a ", "psk-", "= ", "\"", "password is " })
-            Assert.NotNull(SecretRedactor.Redact("password x " + string.Concat(Enumerable.Repeat(part, 5_000)) + "Zebra"));
+        string[] comments = ["Tunnel to branch, PSK = Zebra until May", "PSK\nZebra", "password for site A is Zebratwo, for site B is Zebrathree", "Zebra is the PSK", "PresharedKey Zebra"];
+        var report = ReviewEngine.Analyze(new(FirewallVendor.PaloAlto, await CsvRules(comments), []), "Test");
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            string At(string name) => Path.Combine(folder, name);
+            WorkbookExport.Write(report, At("r.xlsx"));
+            ReportDocumentExporter.WriteWord(report, At("r.docx"));
+            ReportDocumentExporter.WritePdf(report, At("r.pdf"));
+            await ReportDocumentExporter.WriteCsvAsync(report.Rules, At("r.csv"));
+            var texts = new List<string> { await File.ReadAllTextAsync(At("r.csv")), WorkbookExport.Json(report), ReportDocumentExporter.Markdown(report) };
+            Assert.All(texts.Take(2), text => Assert.Contains("[REDACTED]", text));
+            foreach (var name in new[] { "r.xlsx", "r.docx" })
+            {
+                using var zip = System.IO.Compression.ZipFile.OpenRead(At(name));
+                foreach (var entry in zip.Entries.Where(e => e.FullName.EndsWith(".xml")))
+                {
+                    using var reader = new StreamReader(entry.Open());
+                    texts.Add(await reader.ReadToEndAsync());
+                }
+            }
+            // The PDF holds its text as glyph numbers, so only its making is checked here; it is built from the Markdown text.
+            Assert.True(new FileInfo(At("r.pdf")).Length > 0);
+            Assert.All(texts, text => Assert.DoesNotContain("Zebra", text));
+        }
+        finally { Directory.Delete(folder, true); }
+    }
+
+    [Theory]
+    [InlineData("password ")]
+    [InlineData("password\n")]
+    [InlineData("password;")]
+    [InlineData("password reset ")]
+    [InlineData("key account, ")]
+    [InlineData("a")]
+    [InlineData("a ")]
+    [InlineData("\n")]
+    [InlineData(";")]
+    [InlineData("= ")]
+    [InlineData("psk-")]
+    [InlineData("pass")]
+    [InlineData("[REDACTED]")]
+    public async Task A_comment_of_a_million_characters_is_redacted_in_a_moment(string part)
+    {
+        var filler = string.Concat(Enumerable.Repeat(part, 1_000_000 / part.Length));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        // The second text is read to its end before the secret is found.
+        foreach (var shown in new[] { await Csv("password " + filler + " = Zebra"), await Csv("key account " + filler + " PSK Zebra") })
+        {
+            Assert.DoesNotContain("Zebra", shown);
+            Assert.Contains("[REDACTED]", shown);
+        }
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"{clock.Elapsed}");
+    }
+
+    [Theory]
+    [InlineData("\n")]
+    [InlineData(";")]
+    public async Task Many_line_breaks_or_semicolons_after_a_secret_word_do_not_stop_an_import(string part)
+    {
+        var shown = await Csv("password" + string.Concat(Enumerable.Repeat(part, 32_000)) + "Zebra");
+        Assert.DoesNotContain("Zebra", shown);
+        Assert.Contains("[REDACTED]", shown);
+    }
+
+    [Fact]
+    public void Configuration_text_that_reaches_the_time_limit_is_hidden()
+    {
+        // Every line start is tried against all line breaks after it, which takes far longer than the limit.
+        var shown = SecretRedactor.Redact("password" + new string('\n', 400_000) + "enable secret Zebra");
+        Assert.DoesNotContain("Zebra", shown);
+        Assert.Contains("[REDACTED]", shown);
+    }
+
+    /// <summary>The first comment with a secret must not cost more than building the patterns of version 2.2.0 did (deaa4b3). A second copy
+    /// of the engine starts without anything prepared, as in a fresh process.</summary>
+    [Fact]
+    public void The_first_redaction_is_not_slower_than_in_version_2_2_0()
+    {
+        string[] patterns220 =
+        [
+            @"(?im)^(\s*enable\s+(?:secret|password)\s+(?:\d+\s+)?)\S+",
+            @"(?im)^(\s*username\s+\S+.*?\b(?:secret|password)\s+(?:\d+\s+)?)\S+",
+            @"(?im)^(\s*snmp-server\s+community\s+)\S+",
+            @"(?im)^(\s*snmp-server\s+user\s+\S+.*?\b(?:auth|priv)\s+\S+\s+)\S+",
+            @"(?im)(\b(?:crypto\s+isakmp\s+key|pre-shared-key)\s+)\S+",
+            @"(?im)^(\s*set\s+(?:passwd|password|secret|psksecret|auth-pwd|priv-pwd|bind-password|api-key|private-key|key)\s+(?:ENC\s+)?)(?:""[^""]*""|\S+)",
+            @"(?im)^(\s*(?:phash|password|bind-password|secret|psk|pre-shared-key|authpwd|privpwd|community)\s+)(?:""[^""]*""|'[^']*'|[^;\s]+)",
+            @"(?i)(\b(?:password|passwd|secret|psk|psksecret|api[_-]?key|token|community)\s*[:=]\s*)(?:""[^""]*""|'[^']*'|[^\s,;]+)"
+        ];
+        const string comment = "Tunnel to branch, PSK = Zebra until May";
+        var context = new System.Runtime.Loader.AssemblyLoadContext("fresh", isCollectible: true);
+        try
+        {
+            var fresh = context.LoadFromAssemblyPath(typeof(PolicyRule).Assembly.Location);
+            Assert.NotSame(typeof(PolicyRule).Assembly, fresh);
+            var parse = fresh.GetType("FirewallReview.Core.FortiConfigParser")!.GetMethod("Parse")!;
+            object?[] Capture(string text) => [$"config firewall policy\nedit 1\nset action accept\nset comments \"{text}\"\nnext\nend\n", default(CancellationToken)];
+            parse.Invoke(null, Capture("Web access for branch"));
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            parse.Invoke(null, Capture(comment));
+            var first = clock.Elapsed;
+
+            clock.Restart();
+            foreach (var pattern in patterns220)
+                new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.Compiled).Replace(comment, "$1[REDACTED]");
+            Assert.True(first <= clock.Elapsed, $"first redaction {first.TotalMilliseconds:0} ms, patterns of 2.2.0 {clock.Elapsed.TotalMilliseconds:0} ms");
+        }
+        finally { context.Unload(); }
     }
 }

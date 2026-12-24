@@ -246,6 +246,7 @@ public static class FortiConfigParser
         var unclosedQuotes = new List<int>();
         var unread = new List<int>();
         var lostEntries = new List<int>();
+        var outside = new List<int>();
         var textsWithPolicies = new List<int>();
         string? session = null;
         var (lines, numbers, pagers) = ReadLines(raw, token);
@@ -299,7 +300,15 @@ public static class FortiConfigParser
                 }
                 if (stack.Count >= 128)
                     throw new InvalidDataException("FortiOS configuration nesting exceeds 128 levels. Check that the file is a FortiOS configuration.");
-                var node = new Node(kind, line[(split + 1)..].Trim('"')) { Vdom = stack.Count == 1 ? session : null };
+                var name = line[(split + 1)..];
+                if (HasOpenQuote(name))
+                {
+                    unclosedQuotes.Add(numbers[i]);
+                    name = name.Trim('"').Trim();
+                }
+                if (kind == "edit" && stack.Count == 1)
+                    outside.Add(numbers[i]);
+                var node = new Node(kind, name.Trim('"')) { Vdom = stack.Count == 1 ? session : null };
                 stack.Peek().Children.Add(node);
                 stack.Push(node);
             }
@@ -410,6 +419,8 @@ public static class FortiConfigParser
             warnings.Add($"{unread.Count} line(s) inside open sections were not understood and are not reviewed: line(s) {Some(unread)}. In a policy with such a line, settings the file does not show count as unknown instead of the FortiOS default. Check those lines in the original capture.");
         if (lostEntries.Count > 0)
             warnings.Add($"An 'edit' line is missing before line(s) {Some(lostEntries)}, so {lostEntries.Count} entr{(lostEntries.Count == 1 ? "y was" : "ies were")} left out, which can be firewall policies. Check that part of the original capture.");
+        if (outside.Count > 0)
+            warnings.Add($"The 'config' line before line(s) {Some(outside)} is missing: 'edit' entries stand outside any section. Firewall policies there are not reviewed, and VDOMs there are not named. Check that part of the original capture.");
         if (strayClosers > 0)
             warnings.Add($"{strayClosers} 'next' or 'end' line(s) are missing or did not match an open section. Check that the capture was not edited by hand or mixed with other output.");
         if (dropped.Count > 0)
@@ -571,6 +582,10 @@ public static class FortiConfigParser
             }
             if (IsPolicyTable(node))
                 Collect(node.Children.Where(c => c.Kind == "edit"), vdom, named);
+            // A cut "config" line would hide a whole policy table. Every FortiOS table with interfaces, addresses and a schedule is named "… policy".
+            else if (node.Kind == "config" && !Regex.IsMatch(node.Name, "policy(?:6|46|64)?$", RegexOptions.CultureInvariant)
+                && node.Children.Count(c => c.Kind == "edit" && c.Has("srcintf") && c.Has("dstintf") && c.Has("schedule")) is > 0 and var hidden)
+                warnings.Add($"{hidden} entr{(hidden == 1 ? "y" : "ies")} under '{node.Name}' look like firewall policies and are not reviewed: the 'config' line of that section seems cut. Check it in the original capture.");
             if (node.Name == "system global" && node.Kind == "config")
             {
                 var timeout = node.Get("admintimeout");

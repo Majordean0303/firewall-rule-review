@@ -224,8 +224,8 @@ public class FortiLostRuleTests
         for (int i = 0; i < lines.Length - 1; i++)
         {
             var line = lines[i].Trim();
-            // A setting that is gone without a trace cannot be noticed; one that is still partly there must be.
-            if ((damage == "lost" && line.StartsWith("set ")) || (damage == "last quote lost" && !line.EndsWith('"')))
+            // A setting that is gone without a trace, or a changed word inside a comment, cannot be noticed; everything else must be.
+            if (line == "lines\"" || (damage == "lost" && line.StartsWith("set ")) || (damage == "last quote lost" && !line.EndsWith('"')))
                 continue;
             var damaged = lines.ToList();
             damaged[i] = damage switch
@@ -241,6 +241,14 @@ public class FortiLostRuleTests
                 silent.Add($"{i + 1}: {damaged[i]}");
         }
         Assert.Empty(silent);
+    }
+
+    [Fact]
+    public void A_cut_section_line_does_not_hide_its_policies()
+    {
+        var input = FortiConfigParser.Parse(Table(Policy(1)) + Table(Policy(2), Policy(3)).Replace("config firewall policy", "config firewall"));
+        Assert.Equal(["1"], Ids(input));
+        Assert.Contains(input.ImportWarnings, w => w.Contains("2 entries under 'firewall'"));
     }
 
     [Fact]

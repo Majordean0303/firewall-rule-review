@@ -2,7 +2,7 @@
 
 # Firewall Rule Review
 
-[![Release Version](https://img.shields.io/badge/version-2.2.0-blue.svg)](CHANGELOG.md)
+[![Release Version](https://img.shields.io/badge/version-2.3.0-blue.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20|%20macOS%20|%20Linux-lightgrey.svg)](#downloads)
 [![Vendors](https://img.shields.io/badge/vendors-Palo%20Alto%20|%20Fortinet-red.svg)](#what-to-capture)
 [![License](https://img.shields.io/badge/license-Freeware%20EULA-green.svg)](EULA.txt)
@@ -10,21 +10,21 @@
 
 ---
 
-Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file, without connecting to the firewall. Open a PAN-OS configuration backup, a FortiOS configuration, or a CSV/XLSX policy export. The app lists every rule in evaluation order, flags risky access, unused and shadowed rules, scores the policy across six security domains, maps the results to nine compliance frameworks and writes a handover report. **Missing evidence is reported as a gap, never as a pass**, so you can see what the review could not check.
+Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file, without connecting to the firewall. Open a PAN-OS configuration backup, a FortiOS configuration, or a CSV/XLSX policy export. The app lists every rule in evaluation order, flags risky access, unused and shadowed rules, scores the policy across five security domains with an evidence confidence figure, maps the results to nine compliance frameworks and writes a handover report. **Missing evidence is reported as a gap, never as a pass**, so you can see what the review could not check.
 
 [Downloads](#downloads) · [First review](#quick-start) · [Feature guide](#feature-guide) · [What to capture](#what-to-capture) · [Review alerts](#review-alerts) · [Compliance](#compliance) · [Reports](#reports) · [Support](#support)
 
 ![Policy review in dark mode with the rule list, risk markers and the selected rule's captured fields](assets/screenshots/policy-review-dark.png)
 
-*Rules in v2.2.0 with the bundled eight-rule synthetic Palo Alto sample. The strip shows the review score and risk counts; the inspector on the right shows the findings and captured fields for the selected rule.*
+*Rules in v2.3.0 with the bundled eight-rule synthetic Palo Alto sample. The strip shows the review score and risk counts; the inspector on the right shows the findings and captured fields for the selected rule.*
 
 > [!NOTE]
-> **What's New in v2.2.0** (15 December 2026)
-> - **Missing evidence is never a pass**: blank cells, missing columns, unknown rule status or action, and IPv6 addresses are reviewed and reported as **Needs evidence** instead of passing. A grade of A or B needs at least 70% evidence confidence.
-> - **More accurate shadowing and hit counters**: PAN-OS rule types, FortiOS IPv6 and negation are respected; counters never cross a vsys or VDOM. Large rulebases review several times faster.
-> - **Tolerant imports**: rows that cannot be read are skipped and listed, title rows and merged cells are handled, and the notice bar explains every problem with the next step. **Add hit counters** and **Reload** are new.
-> - **One navigation and a start page**: the side pane is the only page selector, Settings is gone (theme and zoom live in the title bar), device checks sit on Compliance, and the About page is centred.
-> - **Safer updates and exports**: the updater checks the address it downloads, Excel exports never fail on long fields, and CSV exports open correctly in Excel.
+> **What's New in v2.3.0** (25 December 2026)
+> - **No pass without proof**: the service alerts and the usage alerts show **Needs evidence** when the file cannot answer them, and port ranges and services for every TCP or UDP port are counted. The same file can score lower than in 2.2.0.
+> - **FortiGate captures**: paged output, quotes that are never closed and repeated captures are handled, and lines that cannot be read are named.
+> - **FortiGate settings**: an administrator open to every address, a disabled DoS policy or an SSL profile alone no longer counts as protection.
+> - **Menu button**: opens and closes the side menu from the title bar.
+> - **Linux**: installs for your own user without root, and the Linux and macOS archives keep the program executable.
 >
 > See the full [Changelog](CHANGELOG.md) for complete release details.
 
@@ -34,12 +34,12 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 
 | If you want to… | Open this part of the app | What to look for |
 | --- | --- | --- |
-| Know which commands or exports to collect | **Evidence Guide** | [Collection commands and CSV templates](#what-to-capture) |
-| Review every rule in order with its risk | **Rules** | [Rule categories, search and the rule inspector](#read-the-rule-list) |
-| See what the scan flagged and why | **Review Alerts** | [20 checks with observation, impact, remediation and verification commands](#review-alerts) |
+| Know which commands or exports to collect | **Evidence guide** | [Collection commands and CSV templates](#what-to-capture) |
+| Review every rule in order with its risk | **Rules** | [Rule views, search and the rule inspector](#read-the-rule-list) |
+| See what the scan flagged and why | **Review alerts** | [20 checks with observation, impact, remediation and verification commands](#review-alerts) |
 | Map findings to a standard for an audit | **Compliance** | [Nine frameworks with finding, evidence gap and manual review states](#compliance) |
 | Hand the result to a customer or auditor | **Reports** | [PDF, Word, Excel, Markdown, JSON and filtered CSV](#reports) |
-| Change theme or scale | Title bar | [Appearance and scaling](#appearance-and-scaling) |
+| Open or close the side menu, change theme or scale | Title bar | [Appearance and scaling](#appearance-and-scaling) |
 | Check what an upgrade changes | **About** | [Release history and incoming release notes](#updates) |
 
 <a id="downloads"></a>
@@ -48,29 +48,35 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 
 Choose the package for the computer **running the review**. Each package includes everything needed to run the app; no separate runtime, Python environment or web server is required. The firewall itself is never contacted.
 
-| Platform | Package from the v2.2.0 release | How to start |
+| Platform | Package from the v2.3.0 release | How to start |
 | --- | --- | --- |
-| Windows x64 | [Setup wizard](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview_Setup.exe) | Run the installer, then open **Firewall Rule Review** from Start. No administrator rights are needed. |
-| Windows x64, portable | [Portable ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-win-x64.zip) | Extract the ZIP and run `FirewallRuleReview.exe`. |
-| macOS | [Apple Silicon](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-osx-arm64.tar.gz) · [Intel](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-osx-x64.tar.gz) | Extract the archive and move `FirewallRuleReview.app` into Applications. |
-| Linux | [x64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-linux-x64.tar.gz) · [ARM64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.2.0/FirewallRuleReview-linux-arm64.tar.gz) | Extract the archive and run `./FirewallRuleReview`, or install the menu entry as shown below. |
+| Windows x64 | [Setup wizard](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview_Setup.exe) | Run the installer, then open **Firewall Rule Review** from Start. No administrator rights are needed. |
+| Windows x64, portable | [Single program](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview.exe) · [ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-win-x64.zip) | Run `FirewallRuleReview.exe`; extract the ZIP first if you took that. |
+| macOS | [Apple Silicon](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-osx-arm64.tar.gz) · [Intel](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-osx-x64.tar.gz) | Extract the archive and move `FirewallRuleReview.app` into Applications. |
+| Linux | [x64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-linux-x64.tar.gz) · [ARM64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-linux-arm64.tar.gz) | Extract the archive and run `./install.sh`, or run `./FirewallRuleReview` in place. See [Install on Linux](#install-on-linux). |
 
 [All release packages and checksums](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases)
 
-<details>
-<summary>Linux launch and desktop installation</summary>
+<a id="install-on-linux"></a>
 
-Run these commands from the download directory. Substitute `linux-arm64` for ARM64.
+### Install on Linux
 
-```sh
-tar -xzf FirewallRuleReview-linux-x64.tar.gz
-cd linux-x64
-./FirewallRuleReview            # run in place
-sudo ./install.sh               # or install to /opt with a menu entry
-sudo ./uninstall.sh             # remove it again
-```
+1. Download the archive for your computer. Substitute `linux-arm64` below on ARM64.
+2. Extract it and run the installer. No `sudo` is needed:
 
-</details>
+   ```sh
+   tar -xzf FirewallRuleReview-linux-x64.tar.gz
+   cd linux-x64
+   ./install.sh
+   ```
+
+3. Start **Firewall Rule Review** from your applications menu, or run `firewallrulereview` (`~/.local/bin/firewallrulereview` if `~/.local/bin` is not in your `PATH`).
+
+The program goes to `~/.local/share/firewall-rule-review`; the installer empties that folder before copying, so keep nothing of your own there. Settings and logs are kept in `~/.config/FirewallRuleReview`.
+
+- **Update:** extract the newer archive and run `./install.sh` again. Your settings stay. Close and reopen the app to use the new version.
+- **Uninstall:** run `~/.local/share/firewall-rule-review/uninstall.sh`. Your settings and logs stay.
+- **For all users:** `sudo ./install.sh --system` installs under `/opt/firewallrulereview`, and `sudo ./uninstall.sh --system` removes it. Version 2.2.0 installed there, so update such an installation this way.
 
 <details>
 <summary>macOS first launch</summary>
@@ -84,7 +90,7 @@ The macOS packages are not notarized. On first launch, Control-click **FirewallR
 | | Minimum |
 | --- | --- |
 | Windows | Windows 10 or 11, x64 |
-| macOS | macOS 10.15 or later, Apple Silicon or Intel |
+| macOS | macOS 14 or later (the versions Microsoft supports for .NET 10), Apple Silicon or Intel |
 | Linux | x64 or ARM64 distribution with an X11 or Wayland desktop |
 | Display | 1280 × 720 or larger; 150% and 175% scaling are compensated automatically |
 | Network | None for the review. Update checks use HTTPS to GitHub Releases. |
@@ -93,17 +99,17 @@ The macOS packages are not notarized. On first launch, Control-click **FirewallR
 
 ## Run your first review
 
-1. Open **Evidence Guide** and collect the commands for your vendor ([what to capture](#what-to-capture)). To review a spreadsheet instead, choose **Save CSV template…** for the expected column headers.
+1. Open **Evidence guide** and collect the commands for your vendor ([what to capture](#what-to-capture)). To review a spreadsheet instead, choose **Save CSV template…** for the expected column headers.
 2. In the header, enter a **site name** for the report, leave the vendor on **Auto-detect** (or choose **Palo Alto** or **Fortinet**), and choose **Open evidence…**.
 3. Select the backup or export: `.txt`, `.conf`, `.cfg`, `.csv` or `.xlsx`. The review runs locally; the status strip at the bottom shows the vendor, active, disabled, zero-hit, shadowed and quad-any counts.
-4. Work through **Rules**, **Review Alerts** and **Compliance**. Each list has a detail pane with the evidence and a **Copy** button.
+4. Work through **Rules**, **Review alerts** and **Compliance**. Each list has a detail pane with the evidence and a **Copy** button.
 5. Open **Reports** and export the formats you need.
 
 <a id="read-the-rule-list"></a>
 
 ### Read the rule list
 
-**Rules** opens on the **Master Sheet**, which holds every imported rule in evaluation order. Use **Rule category** to switch to a focused list such as Quad-Any, Admin Ports, Lateral & DB Ports, Cleartext Protocols, Shadowed Rules, Bi-Directional Duplicates, Zero Hit Rules or Disabled Rules, and **Search rule fields** to filter by any value. **Export view…** saves exactly the rules on screen as CSV.
+**Rules** opens on **All rules**, which holds every imported rule in evaluation order. Use **Rule view** to switch to a focused list such as Any source, destination and service, Administrative services, Database and file-sharing services, Cleartext services, Shadowed, Reverse-direction duplicates, Zero hits or Disabled, and **Search rule fields** to filter by any value. **Export view…** saves exactly the rules on screen as CSV.
 
 The inspector shows the selected rule's findings and every captured field. On the **Compliance** page, **Device configuration checks** lists the control-plane settings found in a full configuration backup (management timeout, banner, password policy, management ACLs, NTP, SNMP, log forwarding and zone protection).
 
@@ -144,6 +150,9 @@ exit
 <summary>Fortinet FortiOS CLI collection script</summary>
 
 ```text
+config system console
+set output standard
+end
 get system status
 get system ha status
 show full-configuration system global
@@ -161,6 +170,8 @@ show full-configuration firewall local-in-policy
 show full-configuration firewall policy
 diagnose firewall iprope show 100004
 ```
+
+The first three lines turn paging off, so no line is lost at a `--More--` prompt. FortiOS stores this setting for all administrators; `set output more` brings paging back. With VDOMs, enter them in `config global`. If you may not change the setting, page through to the end and compare the policy count.
 
 </details>
 
@@ -206,7 +217,7 @@ Evidence confidence is reported alongside the score. While an active, uninspecte
 
 ## Review alerts
 
-**Review Alerts** runs 20 checks. Each one is **Triggered**, **Needs evidence** or **Pass**, and filters for type, severity and status can be combined. The detail pane gives the observation, affected rules, impact, recommended action, verification commands and the evidence the check needs.
+**Review alerts** runs 20 checks. Each one is **Triggered**, **Needs evidence** or **Pass**, and filters for type, severity and status can be combined. The detail pane gives the observation, affected rules, impact, recommended action, verification commands and the evidence the check needs.
 
 ![Review alerts in light mode with the alert list and the detail pane for the critical any-to-any check](assets/screenshots/review-alerts-light.png)
 
@@ -281,7 +292,7 @@ Open **Reports** to export the review. All formats are generated on your compute
 | `Security Alerts` | All 20 checks with status, affected rules, impact and verification commands |
 | `Compliance Summary` | Findings, evidence gaps and manual reviews per framework |
 | `Compliance Evidence` | Each mapped check with its evidence and affected policies |
-| `Command Requirements` | The vendor commands, mode and purpose from the Evidence Guide |
+| `Command Requirements` | The vendor commands, mode and purpose from the Evidence guide |
 | `Required Evidence` | Collection guide, CSV headers and parsing notes |
 
 </details>
@@ -290,7 +301,7 @@ Open **Reports** to export the review. All formats are generated on your compute
 
 ## Appearance and scaling
 
-The title bar button cycles **Dark** (default), **Light** and **System**, which follows the Windows theme. Zoom at any time with the title bar control or <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>Ctrl</kbd> + <kbd>-</kbd> and <kbd>Ctrl</kbd> + <kbd>0</kbd>; the default is automatic scaling for the display. The theme, zoom, site name and import vendor are remembered between launches.
+The menu button at the left of the title bar opens and closes the side menu. The theme button cycles **Dark** (default), **Light** and **System**, which follows the system theme. Zoom at any time with the title bar control or <kbd>Ctrl</kbd> + <kbd>+</kbd>, <kbd>Ctrl</kbd> + <kbd>-</kbd> and <kbd>Ctrl</kbd> + <kbd>0</kbd>; the default is automatic scaling for the display. The theme, zoom, site name and import vendor are remembered between launches.
 
 ## Screenshots
 
@@ -311,12 +322,12 @@ All screenshots use the bundled synthetic eight-rule Palo Alto sample.
 
 The app checks for a new release a few seconds after it starts. If one exists, an **Update vX.Y.Z** button appears in the title bar. Open **About** to read the release notes, or choose **Check for updates** at any time. **Release history** shows the installed release notes offline.
 
-On Windows, **Review Update** opens a confirmation step; **Download & Install** downloads the installer from this repository's releases, checks its SHA-256 checksum and Windows executable header, closes the app and upgrades silently before relaunching it. Downloads from any other address are refused. On macOS and Linux, use **Open Release Downloads** to get the matching package.
+On Windows, **Review update** opens a confirmation step; **Download and install** downloads the installer from this repository's releases, checks its SHA-256 checksum and Windows executable header, closes the app and upgrades silently before relaunching it. Downloads from any other address are refused. On macOS and Linux, use **Open release page** to get the matching package.
 
 ## Privacy and safety
 
 - The review is offline and read-only. The app never connects to a firewall and never changes the imported file.
-- Imported files and generated reports stay on your computer. The only network request is the update check to GitHub Releases.
+- Imported files and generated reports stay on your computer. The app goes online only for the update check to GitHub Releases and for an update you choose to download.
 - Pre-shared keys, SNMP communities and SNMPv3 keys, password hashes, server keys, private keys and API tokens are redacted from evidence panes, copied evidence and exports. Review reports for internal addresses and names before sharing them outside your organisation.
 
 <a id="support"></a>

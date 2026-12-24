@@ -247,6 +247,9 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnPaneToggleClick(object? sender, RoutedEventArgs e)
+        => RootNavigation.IsPaneOpen = !RootNavigation.IsPaneOpen;
+
     private void OnTitleBarPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)

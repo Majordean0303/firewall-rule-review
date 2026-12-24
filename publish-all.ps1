@@ -20,14 +20,17 @@ $AppTitle = "Firewall Rule Review"
 
 if (-not $Version) {
     [xml]$project = Get-Content $ProjectFile -Raw
-    $Version = [string]$project.Project.PropertyGroup.Version
+    # Only one of the property groups names the version; the others add spaces.
+    $Version = ([string]$project.Project.PropertyGroup.Version).Trim()
 }
 if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$') { throw "Invalid release version '$Version'." }
 
 function Get-DotNet {
-    $candidates = @((Get-Command dotnet -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
-        (Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe"),
-        (Join-Path $env:ProgramFiles "dotnet\dotnet.exe")) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+    $candidates = @(Get-Command dotnet -CommandType Application -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+    # The usual Windows folders; these variables do not exist on Linux or macOS.
+    if ($env:LOCALAPPDATA) { $candidates += Join-Path $env:LOCALAPPDATA "Microsoft\dotnet\dotnet.exe" }
+    if ($env:ProgramFiles) { $candidates += Join-Path $env:ProgramFiles "dotnet\dotnet.exe" }
+    $candidates = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
     foreach ($candidate in $candidates) {
         $sdks = & $candidate --list-sdks 2>$null
         if ($sdks -match '^10\.') { return $candidate }
@@ -117,6 +120,11 @@ if ($buildWin) {
     Compress-Archive -Path "$winDir\*" -DestinationPath $winZip -CompressionLevel Optimal
     Add-Result "Windows x64 (.zip)" $winZip
 
+    # The single-file program is also a download of its own.
+    $winExe = Join-Path $DistDir "$ExeBase.exe"
+    Copy-Item (Join-Path $winDir "$ExeBase.exe") -Destination $winExe -Force
+    Add-Result "Windows x64 (.exe)" $winExe
+
     $iscc = Get-InnoCompiler
     if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) not found; the Windows installer and update manifest need it." }
     Write-Host "`n>>> [Windows installer]" -ForegroundColor Yellow
@@ -143,10 +151,47 @@ if ($buildWin) {
     Add-Result "Update manifest" (Join-Path $DistDir "update_manifest.json")
 }
 
+# The program and the .sh files must arrive executable (0755), also when the archive is made on Windows.
+function Compress-UnixPackage([string]$Tree, [string]$Archive) {
+    $files = @(Get-ChildItem -LiteralPath $Tree -Recurse -File)
+    foreach ($script in ($files | Where-Object { $_.Extension -eq ".sh" })) {
+        $text = [System.IO.File]::ReadAllText($script.FullName).Replace("`r`n", "`n")
+        [System.IO.File]::WriteAllText($script.FullName, $text, [System.Text.UTF8Encoding]::new($false))
+    }
+    function Test-Executable($File) { $File.Name -ceq $ExeBase -or $File.Extension -eq ".sh" }
+
+    if ([System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT) {
+        # Windows files have no Unix mode, so the modes are given to the tar that ships with Windows in an mtree list.
+        $index = New-TemporaryFile
+        try {
+            $entries = @("#mtree") + @(foreach ($file in $files) {
+                $relative = $file.FullName.Substring($DistDir.Length).TrimStart('\', '/').Replace('\', '/')
+                $escaped = [regex]::Replace($relative, '[\s#=\\]', { param($m) '\' + [Convert]::ToString([int][char]$m.Value, 8).PadLeft(3, '0') })
+                $mode = if (Test-Executable $file) { "0755" } else { "0644" }
+                $time = ([DateTimeOffset]$file.LastWriteTimeUtc).ToUnixTimeSeconds()
+                "./$escaped type=file mode=$mode time=$time"
+            })
+            [System.IO.File]::WriteAllLines($index.FullName, [string[]]$entries, [System.Text.UTF8Encoding]::new($false))
+            Push-Location -LiteralPath $DistDir
+            try { & (Join-Path $env:SystemRoot "System32\tar.exe") -czf $Archive --format pax "@$($index.FullName)" }
+            finally { Pop-Location }
+        } finally { Remove-Item -LiteralPath $index.FullName -Force }
+    } else {
+        $folders = @($Tree) + @(Get-ChildItem -LiteralPath $Tree -Recurse -Directory | ForEach-Object { $_.FullName })
+        foreach ($folder in $folders) { & chmod 0755 $folder }
+        foreach ($file in $files) { & chmod $(if (Test-Executable $file) { "0755" } else { "0644" }) $file.FullName }
+        # Keep the name of the account that built the package out of the archive.
+        $owner = if ($IsLinux) { @("--owner=0", "--group=0", "--numeric-owner") } else { @() }
+        & tar @owner -czf $Archive -C $DistDir (Split-Path $Tree -Leaf)
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Archive creation failed for $Tree" }
+}
+
 function Publish-Unix([string]$Rid, [string]$Display, [bool]$IsMac) {
     Write-Host "`n>>> [$Display]" -ForegroundColor Yellow
     $out = Publish-Rid $Rid
     $stage = Join-Path $DistDir $Rid
+    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
     if ($IsMac) {
         $bundle = Join-Path $stage "$ExeBase.app\Contents"
         Copy-Clean $out (Join-Path $bundle "MacOS")
@@ -161,8 +206,7 @@ function Publish-Unix([string]$Rid, [string]$Display, [bool]$IsMac) {
     }
     $archive = Join-Path $DistDir "$ExeBase-$Rid.tar.gz"
     if (Test-Path $archive) { Remove-Item -Force $archive }
-    & tar -czf $archive -C $DistDir $Rid
-    if ($LASTEXITCODE -ne 0) { throw "Archive creation failed for $Rid" }
+    Compress-UnixPackage $stage $archive
     Add-Result "$Display (.tar.gz)" $archive
 }
 

@@ -658,7 +658,7 @@ public partial class MainViewModel : UiOperation
         {
             // Reports are shared between systems, so names avoid what Windows refuses on Linux and macOS too.
             var invalid = Path.GetInvalidFileNameChars().Union("<>:\"/\\|?*").ToArray();
-            var cleaned = new string(text.Trim().Select(c => invalid.Contains(c) || char.IsWhiteSpace(c) ? '-' : c).ToArray()).Trim('-', '.');
+            var cleaned = new string(text.Trim().Select(c => c < ' ' || invalid.Contains(c) || char.IsWhiteSpace(c) ? '-' : c).ToArray()).Trim('-', '.');
             while (cleaned.Contains("--"))
                 cleaned = cleaned.Replace("--", "-");
             return cleaned;

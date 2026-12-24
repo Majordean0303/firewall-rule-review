@@ -115,6 +115,13 @@ public class ReviewFlowTests
         model.Site = "DC / Edge: FW 1";
         var today = DateTime.Now.ToString("yyyy-MM-dd");
         Assert.Equal($"DC-Edge-FW-1-{today}.pdf", model.SuggestedFileName("pdf"));
+        // Everything Windows refuses is replaced on every system, also characters nobody sees.
+        foreach (var refused in "<>:\"/\\|?*".Concat(Enumerable.Range(1, 31).Select(code => (char)code)))
+        {
+            model.Site = $"a{refused}b";
+            Assert.Equal($"a-b-{today}.pdf", model.SuggestedFileName("pdf"));
+        }
+        model.Site = "DC / Edge: FW 1";
         model.ShowCategoryViewCommand.Execute("High Risk");
         Assert.Equal($"DC-Edge-FW-1-high-risk-{today}.csv", model.SuggestedFileName("csv"));
 

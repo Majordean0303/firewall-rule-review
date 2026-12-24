@@ -68,7 +68,8 @@ jobs:
           $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($manifest.sha256 -ne $hash) { throw "Manifest sha256 '$($manifest.sha256)' is not that of $($setup.Name) ($hash)." }
           if ($manifest.fileSizeBytes -ne $setup.Length) { throw "Manifest size '$($manifest.fileSizeBytes)' is not that of $($setup.Name) ($($setup.Length))." }
-          $product = (Get-Item -LiteralPath dist/FirewallRuleReview.exe).VersionInfo.ProductVersion
+          # The build adds the commit after a plus sign.
+          $product = ((Get-Item -LiteralPath dist/FirewallRuleReview.exe).VersionInfo.ProductVersion -split '\+')[0]
           if ($product -ne $env:RELEASE_VERSION) { throw "FirewallRuleReview.exe is version '$product'." }
 
       - name: Upload the Windows files

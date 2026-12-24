@@ -9,10 +9,50 @@ public static class FortiConfigParser
         public string Kind { get; } = kind;
         public string Name { get; } = name;
         public Dictionary<string, string> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Settings the file shows as empty ('' in a full capture). They read as not set.</summary>
+        public HashSet<string> Empty { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<Node> Children { get; } = [];
+        public void Forget(string key)
+        {
+            Values.Remove(key);
+            Empty.Remove(key);
+        }
         public string Get(string key, string fallback = "unknown") => Values.GetValueOrDefault(key, fallback);
     }
-    private static string Value(string text) => string.Join(", ", Regex.Matches(text, "\"([^\"]*)\"|([^\\s]+)", RegexOptions.None, TimeSpan.FromSeconds(1)).Select(m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value));
+    /// <summary>The members of a setting, joined with commas. A full capture prints an empty value as '', which is no member.</summary>
+    private static string Value(string text)
+    {
+        var members = new List<string>();
+        for (int i = 0; i < text.Length;)
+        {
+            if (char.IsWhiteSpace(text[i]))
+            {
+                i++;
+                continue;
+            }
+            int end = text[i] == '"' ? text.IndexOf('"', i + 1) : -1;
+            string member;
+            if (end >= 0)
+            {
+                member = text[(i + 1)..end];
+                i = end + 1;
+            }
+            else
+            {
+                end = i;
+                while (end < text.Length && !char.IsWhiteSpace(text[end]))
+                    end++;
+                member = text[i..end];
+                i = end;
+                if (member == "''")
+                    continue;
+            }
+            if (member.Length > 0)
+                members.Add(member);
+        }
+        return string.Join(", ", members);
+    }
+
     private static bool HasOpenQuote(string text)
     {
         bool open = false;
@@ -27,6 +67,27 @@ public static class FortiConfigParser
         }
         return open;
     }
+    private static readonly string[] InspectionKeys = ["av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-group"];
+    private static readonly string[] OtherProfileKeys = ["dnsfilter-profile", "emailfilter-profile", "spamfilter-profile", "dlp-profile", "dlp-sensor", "file-filter-profile",
+        "waf-profile", "virtual-patch-profile", "videofilter-profile", "casb-profile", "ssh-filter-profile", "voip-profile", "icap-profile", "sctp-filter-profile", "diameter-filter-profile"];
+
+    /// <summary>The profiles that inspect the traffic of a policy, "none", or "unknown" when the file does not show it.</summary>
+    private static string Inspection(Node policy)
+    {
+        if (policy.Get("utm-status") == "disable")
+            return "none";
+        // An SSL profile decides how encrypted traffic is opened, not what is looked for in it, so alone it is no inspection.
+        if (InspectionKeys.Any(policy.Values.ContainsKey))
+            return string.Join(", ", new[] { "av-profile", "webfilter-profile", "ips-sensor", "application-list", "ssl-ssh-profile", "profile-group" }
+                .Where(policy.Values.ContainsKey).Select(k => policy.Get(k)));
+        if (InspectionKeys.Concat(OtherProfileKeys).Any(policy.Values.ContainsKey))
+            return "unknown";
+        // Only a full capture prints empty settings, and it prints all of them.
+        return InspectionKeys.Any(policy.Empty.Contains) ? "none" : "unknown";
+    }
+
+    private static string Some(IReadOnlyCollection<string> names) => string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", …" : "");
+
     /// <summary>
     /// Whether an admin can sign in from any address; null when the file does not show it. The first trusted host decides: with 0.0.0.0/0 there the
     /// admin is open whatever the others say, and 0.0.0.0/0 in a later one opens nothing. It is 0.0.0.0/0 by default.
@@ -111,10 +172,16 @@ public static class FortiConfigParser
                 }
                 var parts = text[4..].Split(' ', 2);
                 if (parts.Length == 2)
-                    stack.Peek().Values[parts[0]] = Value(parts[1]);
+                {
+                    stack.Peek().Forget(parts[0]);
+                    if (Value(parts[1]) is { Length: > 0 } value)
+                        stack.Peek().Values[parts[0]] = value;
+                    else
+                        stack.Peek().Empty.Add(parts[0]);
+                }
             }
             else if (line.StartsWith("unset "))
-                stack.Peek().Values.Remove(line[6..].Trim());
+                stack.Peek().Forget(line[6..].Trim());
         }
         if (stack.Count != 1)
         {
@@ -171,6 +238,8 @@ public static class FortiConfigParser
             }
             cis[key] = check;
         }
+        var otherProfiles = new List<string>();
+        var otherProfileKeys = new SortedSet<string>(StringComparer.Ordinal);
         void Visit(Node node, string vdom)
         {
             token.ThrowIfCancellationRequested();
@@ -185,9 +254,12 @@ public static class FortiConfigParser
                 {
                     if (rules.Count >= 100000)
                         throw new InvalidDataException("Policy export exceeds 100,000 rules.");
-                    var profiles = new[] { "av-profile", "webfilter-profile", "ips-sensor", "application-list", "ssl-ssh-profile", "profile-group" }
-                        .Where(policy.Values.ContainsKey).Select(k => policy.Get(k)).ToArray();
-                    var inspection = policy.Get("utm-status") == "disable" ? "none" : profiles.Length > 0 ? string.Join(", ", profiles) : "unknown";
+                    var inspection = Inspection(policy);
+                    if (inspection == "unknown" && OtherProfileKeys.Any(policy.Values.ContainsKey))
+                    {
+                        otherProfiles.Add(policy.Name);
+                        otherProfileKeys.UnionWith(OtherProfileKeys.Where(policy.Values.ContainsKey));
+                    }
                     // FortiOS 7 keeps IPv6 addresses (srcaddr6/dstaddr6) and user groups apart from srcaddr/users. Both widen what the
                     // policy matches, so the broad-access checks read the combined members; the IPv6 fields also stay separate so a
                     // shadow check never treats an IPv4-only rule as covering IPv6 traffic.
@@ -314,6 +386,8 @@ public static class FortiConfigParser
                 Visit(child, vdom);
         }
         Visit(root, "root");
+        if (otherProfiles.Count > 0)
+            warnings.Add($"Policies with only security profiles that the inspection check does not judge ({string.Join(", ", otherProfileKeys)}) need a manual check of their inspection: {otherProfiles.Count} ({Some(otherProfiles)}).");
         if (rules.Count == 0)
             throw new InvalidDataException(warnings.Count > 0
                 ? "No complete firewall policy entries were found: " + string.Join(" ", warnings)

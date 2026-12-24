@@ -18,8 +18,14 @@ public static class FortiConfigParser
         /// <summary>Settings the file shows as empty ('' in a full capture). They read as not set.</summary>
         public HashSet<string> Empty { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<Node> Children { get; } = [];
+        /// <summary>Part of this section is missing or could not be read, so a setting it does not show is unknown.</summary>
+        public bool Incomplete { get; set; }
+        /// <summary>Settings appeared where only entries belong: the "edit" line before them was lost.</summary>
+        public bool LostEntry { get; set; }
         public bool Has(string key) => Unreadable.Contains(key) || Values.ContainsKey(key);
         public string Get(string key, string fallback = "unknown") => Unreadable.Contains(key) ? "unknown" : Values.GetValueOrDefault(key, fallback);
+        /// <summary>A setting that FortiOS leaves out of a backup when it has its default; in an incomplete section its absence shows nothing.</summary>
+        public string OrDefault(string key, string value) => Get(key, Incomplete ? "unknown" : value);
         public void Forget(string key)
         {
             Values.Remove(key);
@@ -27,6 +33,7 @@ public static class FortiConfigParser
             Empty.Remove(key);
         }
     }
+
     /// <summary>The members of a setting, joined with commas. A full capture prints an empty value as '', which is no member.</summary>
     private static string Value(string text)
     {
@@ -83,9 +90,56 @@ public static class FortiConfigParser
         return open;
     }
 
+    private static readonly Regex Escape = new(@"\x1b\[[0-9;?]*[ -/]*[@-~]", RegexOptions.CultureInvariant);
+    private const string Pager = "--More--";
     // "set srcaddr " before a quote: that quote opens a value, it does not close one.
     private static readonly Regex SettingStart = new(@"^\s*set\s+[\w-]+\s+$", RegexOptions.CultureInvariant);
     private static readonly Regex PolicySetting = new(@"^set (?:status|action|srcintf|dstintf|srcaddr6?|dstaddr6?|service|schedule|logtraffic|utm-status|users|groups|uuid|nat) \S", RegexOptions.CultureInvariant);
+    // "FGT (A) # show firewall policy": host name, VDOM or section, command.
+    private static readonly Regex Prompt = new(@"^[\w.-]+ (?:\(([^()]+)\) )?[#$](?: *$| +(\S.*)$)", RegexOptions.CultureInvariant);
+    private static readonly Regex Command = new(@"^(?:show|get|config|diagnose|execute|edit|next|end|exit|abort)\b", RegexOptions.CultureInvariant);
+
+    /// <summary>The lines of the capture as an unpaged session would show them, with their line number in the file.</summary>
+    private static (List<string> Lines, List<int> Numbers, int Pagers) ReadLines(string raw, CancellationToken token)
+    {
+        var source = raw.Split('\n');
+        var lines = new List<string>(source.Length);
+        var numbers = new List<int>(source.Length);
+        int pagers = 0;
+        for (int i = 0; i < source.Length; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var line = source[i].TrimEnd('\r');
+            if (line.IndexOfAny(['\r', '\b', '\u001b']) < 0 && !line.Contains(Pager, StringComparison.Ordinal))
+            {
+                lines.Add(line);
+                numbers.Add(i + 1);
+                continue;
+            }
+            // The pager prompt is wiped with a carriage return, backspaces or an escape sequence, and the next line of output follows on the same line.
+            // Every part between carriage returns is kept as its own line, so nothing is lost when they are the only line ends.
+            foreach (var part in Escape.Replace(line, "").Replace("\b", "").Split('\r'))
+            {
+                var text = part;
+                while (text.AsSpan().TrimStart().StartsWith(Pager))
+                {
+                    text = text[(text.IndexOf(Pager, StringComparison.Ordinal) + Pager.Length)..];
+                    pagers++;
+                }
+                if (text.AsSpan().TrimEnd().EndsWith(Pager))
+                {
+                    text = text[..text.LastIndexOf(Pager, StringComparison.Ordinal)];
+                    pagers++;
+                }
+                if (string.IsNullOrWhiteSpace(text))
+                    continue;
+                lines.Add(text);
+                numbers.Add(i + 1);
+            }
+        }
+        return (lines, numbers, pagers);
+    }
+
     /// <summary>
     /// Reads a quoted value that goes on after its first line (a banner, certificate, script or comment). Returns null when the quote was never
     /// closed: the next quote then belongs to another setting. No line up to that next quote holds one, so every line is read at most twice.
@@ -121,6 +175,9 @@ public static class FortiConfigParser
     }
 
     private static string Some(IReadOnlyCollection<int> numbers) => string.Join(", ", numbers.Take(8)) + (numbers.Count > 8 ? $", … ({numbers.Count} in all)" : "");
+    private static string Some(IReadOnlyCollection<string> names) => string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", …" : "");
+
+    private static readonly string[] UserKeys = ["users", "groups"];
     private static readonly string[] InspectionKeys = ["av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-group"];
     private static readonly string[] OtherProfileKeys = ["dnsfilter-profile", "emailfilter-profile", "spamfilter-profile", "dlp-profile", "dlp-sensor", "file-filter-profile",
         "waf-profile", "virtual-patch-profile", "videofilter-profile", "casb-profile", "ssh-filter-profile", "voip-profile", "icap-profile", "sctp-filter-profile", "diameter-filter-profile"];
@@ -134,13 +191,11 @@ public static class FortiConfigParser
         if (InspectionKeys.Any(policy.Values.ContainsKey))
             return string.Join(", ", new[] { "av-profile", "webfilter-profile", "ips-sensor", "application-list", "ssl-ssh-profile", "profile-group" }
                 .Where(policy.Values.ContainsKey).Select(k => policy.Get(k)));
-        if (InspectionKeys.Concat(OtherProfileKeys).Any(policy.Has))
+        if (policy.Incomplete || InspectionKeys.Concat(OtherProfileKeys).Any(policy.Has))
             return "unknown";
         // Only a full capture prints empty settings, and it prints all of them.
         return InspectionKeys.Any(policy.Empty.Contains) ? "none" : "unknown";
     }
-
-    private static string Some(IReadOnlyCollection<string> names) => string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", …" : "");
 
     /// <summary>
     /// Whether an admin can sign in from any address; null when the file does not show it. The first trusted host decides: with 0.0.0.0/0 there the
@@ -149,7 +204,7 @@ public static class FortiConfigParser
     /// </summary>
     private static bool? FromAnywhere(Node admin)
     {
-        var first = admin.Get("trusthost1", "0.0.0.0, 0.0.0.0").Split(", ");
+        var first = admin.OrDefault("trusthost1", "0.0.0.0, 0.0.0.0").Split(", ");
         if (first.Length == 1)
             first = first[0].Split('/');
         if (first.Length != 2 || !IPAddress.TryParse(first[0], out _))
@@ -168,52 +223,93 @@ public static class FortiConfigParser
         var dropped = new List<string>();
         int strayClosers = 0;
         var unclosedQuotes = new List<int>();
+        var unread = new List<int>();
+        var lostEntries = new List<int>();
         var textsWithPolicies = new List<int>();
-        static bool IsPolicyTable(Node node) => node.Kind == "config" && node.Name == "firewall policy";
-        // A policy that loses its "next" (cut-off capture, hand edits) may be missing settings such as
-        // "set status disable", so it is left out instead of being reviewed with guessed values.
-        void DropIfPolicy(Node node, Node parent)
+        var (lines, numbers, pagers) = ReadLines(raw, token);
+        if (pagers > 0)
         {
-            if (node.Kind == "edit" && parent.Kind == "config" && parent.Name == "firewall policy" && parent.Children.Remove(node))
+            warnings.Add($"The capture was paged: {pagers} '--More--' prompt(s) were removed from it. Compare the number of policies with the firewall, or turn paging off ('config system console', 'set output standard', 'end') and capture again.");
+            raw = string.Join('\n', lines);
+        }
+        static bool IsPolicyTable(Node node) => node.Kind == "config" && node.Name == "firewall policy";
+        // Entries and settings never stand side by side in a FortiOS table.
+        static bool IsTable(Node node) => IsPolicyTable(node) || (node.Kind == "config" && node.Children.Count > 0 && node.Children[^1].Kind == "edit");
+        // An entry that loses its "next" (cut-off capture, hand edits) may be missing settings such as
+        // "set status disable", so a policy is left out instead of being reviewed with guessed values.
+        void CloseUnfinished()
+        {
+            var node = stack.Pop();
+            var parent = stack.Peek();
+            node.Incomplete = true;
+            if (node.Kind == "edit" && IsPolicyTable(parent) && parent.Children.Remove(node))
                 dropped.Add(node.Name);
         }
-        var lines = raw.Split('\n');
-        for (int i = 0; i < lines.Length; i++)
+        void EndLostEntry(int line)
+        {
+            var node = stack.Peek();
+            if (!node.LostEntry)
+                return;
+            node.LostEntry = false;
+            node.Incomplete = true;
+            lostEntries.Add(line);
+        }
+        string Open() => string.Join(" › ", stack.Reverse().Skip(1).Select(n => n.Kind == "edit" ? "edit " + n.Name : n.Name));
+        for (int i = 0; i < lines.Count; i++)
         {
             token.ThrowIfCancellationRequested();
             var line = lines[i].Trim();
-            if (line.StartsWith("config ") || line.StartsWith("edit "))
+            if (line.Length == 0 || line[0] == '#')
+                continue;
+            if (line.StartsWith("config ", StringComparison.Ordinal) || line.StartsWith("edit ", StringComparison.Ordinal))
             {
+                var split = line.IndexOf(' ');
+                var kind = line[..split];
+                if (kind == "edit")
+                {
+                    EndLostEntry(numbers[i]);
+                    // FortiOS never puts one entry directly inside another: the "next" before this line was lost.
+                    if (stack.Peek().Kind == "edit")
+                    {
+                        strayClosers++;
+                        CloseUnfinished();
+                    }
+                }
                 if (stack.Count >= 128)
                     throw new InvalidDataException("FortiOS configuration nesting exceeds 128 levels. Check that the file is a FortiOS configuration.");
-                var split = line.IndexOf(' ');
-                var node = new Node(line[..split], line[(split + 1)..].Trim('"'));
+                var node = new Node(kind, line[(split + 1)..].Trim('"'));
                 stack.Peek().Children.Add(node);
                 stack.Push(node);
             }
             else if (line == "next" || line == "end")
             {
                 var expected = line == "next" ? "edit" : "config";
+                bool lost = stack.Peek().LostEntry;
+                EndLostEntry(numbers[i]);
+                if (lost && line == "next")
+                    continue;
                 if (stack.Count > 1 && stack.Peek().Kind == expected)
                     stack.Pop();
                 else if (stack.Take(stack.Count - 1).Any(n => n.Kind == expected))
                 {
                     // Close the sections that were left open, up to the one this line ends.
                     strayClosers++;
-                    while (true)
-                    {
-                        var closing = stack.Pop();
-                        DropIfPolicy(closing, stack.Peek());
-                        if (closing.Kind == expected)
-                            break;
-                    }
+                    while (stack.Peek().Kind != expected)
+                        CloseUnfinished();
+                    // An entry closed this way is complete only up to the section that was left open inside it.
+                    CloseUnfinished();
                 }
                 else
                     strayClosers++;
             }
-            else if (line.StartsWith("set "))
+            else if (line.StartsWith("set ", StringComparison.Ordinal))
             {
                 var node = stack.Peek();
+                if (IsTable(node))
+                {
+                    node.LostEntry = true;
+                    continue;
+                }
                 var key = line[4..].TrimStart().Split(' ', 2)[0];
                 var text = line;
                 var cut = false;
@@ -225,13 +321,13 @@ public static class FortiConfigParser
                     {
                         text = whole;
                         if (holdsPolicies)
-                            textsWithPolicies.Add(i + 1);
+                            textsWithPolicies.Add(numbers[i]);
                         i = last;
                     }
                     else
                     {
                         // Keep only its own line and go on from the next one, or it would swallow the settings and policies after it.
-                        unclosedQuotes.Add(i + 1);
+                        unclosedQuotes.Add(numbers[i]);
                         text = line + "\"";
                         cut = true;
                     }
@@ -239,35 +335,49 @@ public static class FortiConfigParser
                 var parts = text[4..].TrimStart().Split(' ', 2);
                 node.Forget(key);
                 if (parts.Length < 2)
-                    continue;
-                if (cut && !IsFreeText(key))
+                    unread.Add(numbers[i]);
+                if ((parts.Length < 2 && key != "name") || (cut && !IsFreeText(key)))
                     node.Unreadable.Add(key);
-                else if (Value(parts[1]) is { Length: > 0 } value)
+                else if (parts.Length == 2 && Value(parts[1]) is { Length: > 0 } value)
                     node.Values[key] = value;
                 else
                     node.Empty.Add(key);
             }
-            else if (line.StartsWith("unset "))
+            else if (line.StartsWith("unset ", StringComparison.Ordinal))
                 stack.Peek().Forget(line[6..].Trim());
+            else if (Prompt.Match(line) is { Success: true } prompt && (stack.Count == 1 || prompt.Groups[2].Length == 0 || Command.IsMatch(prompt.Groups[2].Value)))
+            {
+                if (stack.Count > 1)
+                {
+                    warnings.Add($"The output stops inside '{Open()}' at line {numbers[i]}, where a command prompt follows. Settings after that point are missing; capture that section again.");
+                    while (stack.Count > 1)
+                        CloseUnfinished();
+                }
+            }
+            else if (stack.Count > 1)
+            {
+                unread.Add(numbers[i]);
+                stack.Peek().Incomplete = true;
+            }
         }
         if (stack.Count != 1)
         {
-            var open = string.Join(" › ", stack.Reverse().Skip(1).Select(n => n.Kind == "edit" ? "edit " + n.Name : n.Name));
-            warnings.Add($"The capture ends inside '{open}', so it may be cut off. Settings after that point are missing; capture the complete configuration and select Reload.");
+            warnings.Add($"The capture ends inside '{Open()}', so it may be cut off. Settings after that point are missing; capture the complete configuration and select Reload.");
             while (stack.Count > 1)
-            {
-                var closing = stack.Pop();
-                DropIfPolicy(closing, stack.Peek());
-            }
+                CloseUnfinished();
         }
         if (unclosedQuotes.Count > 0)
             warnings.Add($"Line(s) {Some(unclosedQuotes)} open a quoted value that is never closed; only that line was read for it. Names and comments keep the text of that line, other settings count as unknown. Check those settings in the original capture.");
         if (textsWithPolicies.Count > 0)
             warnings.Add($"The text that starts on line(s) {Some(textsWithPolicies)} holds firewall policy commands (for example a script). It was read as text; the policies in it are not reviewed.");
+        if (unread.Count > 0)
+            warnings.Add($"{unread.Count} line(s) inside open sections were not understood and are not reviewed: line(s) {Some(unread)}. In a policy with such a line, settings the file does not show count as unknown instead of the FortiOS default. Check those lines in the original capture.");
+        if (lostEntries.Count > 0)
+            warnings.Add($"An 'edit' line is missing before line(s) {Some(lostEntries)}, so {lostEntries.Count} entr{(lostEntries.Count == 1 ? "y was" : "ies were")} left out, which can be firewall policies. Check that part of the original capture.");
         if (strayClosers > 0)
-            warnings.Add($"{strayClosers} 'next' or 'end' line(s) did not match an open section. Check that the capture was not edited by hand or mixed with other output.");
+            warnings.Add($"{strayClosers} 'next' or 'end' line(s) are missing or did not match an open section. Check that the capture was not edited by hand or mixed with other output.");
         if (dropped.Count > 0)
-            warnings.Add($"Left out {dropped.Count} incomplete firewall policy entr{(dropped.Count == 1 ? "y" : "ies")} ({string.Join(", ", dropped.Take(8))}{(dropped.Count > 8 ? ", …" : "")}) because the capture did not close them.");
+            warnings.Add($"Left out {dropped.Count} incomplete firewall policy entr{(dropped.Count == 1 ? "y" : "ies")} ({Some(dropped)}) because the capture did not close them.");
         var rules = new List<PolicyRule>();
         var cis = new Dictionary<string, CisCheck>();
         var nist = new Dictionary<string, object?>
@@ -308,7 +418,71 @@ public static class FortiConfigParser
             cis[key] = check;
         }
         var otherProfiles = new List<string>();
-        var otherProfileKeys = new SortedSet<string>(StringComparer.Ordinal);
+        var otherProfileKeys = new HashSet<string>();
+        var hiddenComments = new List<string>();
+        void AddRule(Node policy, string vdom)
+        {
+            if (rules.Count >= 100000)
+                throw new InvalidDataException("Policy export exceeds 100,000 rules.");
+            var inspection = Inspection(policy);
+            if (inspection == "unknown" && OtherProfileKeys.Any(policy.Has))
+            {
+                otherProfiles.Add(policy.Name);
+                otherProfileKeys.UnionWith(OtherProfileKeys.Where(policy.Has));
+            }
+            // FortiOS 7 keeps IPv6 addresses (srcaddr6/dstaddr6) and user groups apart from srcaddr/users. Both widen what the
+            // policy matches, so the broad-access checks read the combined members; the IPv6 fields also stay separate so a
+            // shadow check never treats an IPv4-only rule as covering IPv6 traffic.
+            string Combined(params string[] keys)
+            {
+                if (keys.Any(policy.Unreadable.Contains))
+                    return "unknown";
+                var members = keys.Where(policy.Values.ContainsKey)
+                    .SelectMany(k => policy.Get(k).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                return members.Count > 0 ? string.Join(", ", members) : "unknown";
+            }
+            string Negated(params string[] keys) => keys.Any(k => policy.Get(k, "disable") == "enable") ? "yes" : keys.Any(k => policy.OrDefault(k, "disable") == "unknown") ? "unknown" : "no";
+            // One comment that takes too long must not stop the import, nor be shown with a secret in it.
+            string Comment()
+            {
+                try
+                {
+                    return SecretRedactor.Redact(policy.OrDefault("comments", ""));
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    hiddenComments.Add(policy.Name);
+                    return "[REDACTED]";
+                }
+            }
+            rules.Add(new(rules.Count + 1, new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["Policy"] = policy.Name,
+                ["Name"] = policy.Get("name", policy.Name),
+                ["VDOM"] = vdom,
+                ["Status"] = policy.OrDefault("status", "enable"),
+                ["Action"] = policy.OrDefault("action", "deny"),
+                ["From"] = policy.Get("srcintf"),
+                ["To"] = policy.Get("dstintf"),
+                ["Source"] = Combined("srcaddr", "srcaddr6"),
+                ["Destination"] = Combined("dstaddr", "dstaddr6"),
+                ["Source Address6"] = policy.Get("srcaddr6", ""),
+                ["Destination Address6"] = policy.Get("dstaddr6", ""),
+                ["Source User"] = UserKeys.Any(policy.Has) ? Combined(UserKeys) : policy.OrDefault("users", "any"),
+                ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate" }.Any(k => policy.Get(k, "disable") is "enable" or "unknown")
+                    // A line that could not be read may hold a condition.
+                    || policy.Incomplete ? "yes" : "no",
+                ["Service"] = policy.Get("service"),
+                ["Schedule"] = policy.Get("schedule"),
+                ["Negate Source"] = Negated("srcaddr-negate"),
+                ["Negate Destination"] = Negated("dstaddr-negate"),
+                ["Security Profiles"] = inspection,
+                ["Log"] = policy.Get("logtraffic") == "disable" ? "disabled" : policy.Get("logtraffic"),
+                ["Hit Count"] = "unknown",
+                ["Description"] = Comment()
+            }));
+        }
         void Visit(Node node, string vdom)
         {
             token.ThrowIfCancellationRequested();
@@ -318,54 +492,9 @@ public static class FortiConfigParser
                     Visit(child, child.Name);
                 return;
             }
-            if (node.Kind == "config" && node.Name == "firewall policy")
+            if (IsPolicyTable(node))
                 foreach (var policy in node.Children.Where(c => c.Kind == "edit"))
-                {
-                    if (rules.Count >= 100000)
-                        throw new InvalidDataException("Policy export exceeds 100,000 rules.");
-                    var inspection = Inspection(policy);
-                    if (inspection == "unknown" && OtherProfileKeys.Any(policy.Has))
-                    {
-                        otherProfiles.Add(policy.Name);
-                        otherProfileKeys.UnionWith(OtherProfileKeys.Where(policy.Has));
-                    }
-                    // FortiOS 7 keeps IPv6 addresses (srcaddr6/dstaddr6) and user groups apart from srcaddr/users. Both widen what the
-                    // policy matches, so the broad-access checks read the combined members; the IPv6 fields also stay separate so a
-                    // shadow check never treats an IPv4-only rule as covering IPv6 traffic.
-                    string Combined(params string[] keys)
-                    {
-                        if (keys.Any(policy.Unreadable.Contains))
-                            return "unknown";
-                        var members = keys.Where(policy.Values.ContainsKey)
-                            .SelectMany(k => policy.Get(k).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-                        return members.Count > 0 ? string.Join(", ", members) : "unknown";
-                    }
-                    rules.Add(new(rules.Count + 1, new(StringComparer.OrdinalIgnoreCase)
-                    {
-                        ["Policy"] = policy.Name,
-                        ["Name"] = policy.Get("name", policy.Name),
-                        ["VDOM"] = vdom,
-                        ["Status"] = policy.Get("status", "enable"),
-                        ["Action"] = policy.Get("action", "deny"),
-                        ["From"] = policy.Get("srcintf"),
-                        ["To"] = policy.Get("dstintf"),
-                        ["Source"] = Combined("srcaddr", "srcaddr6"),
-                        ["Destination"] = Combined("dstaddr", "dstaddr6"),
-                        ["Source Address6"] = policy.Get("srcaddr6", ""),
-                        ["Destination Address6"] = policy.Get("dstaddr6", ""),
-                        ["Source User"] = policy.Has("users") || policy.Has("groups") ? Combined("users", "groups") : "any",
-                        ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate" }.Any(k => policy.Get(k) == "enable") ? "yes" : "no",
-                        ["Service"] = policy.Get("service"),
-                        ["Schedule"] = policy.Get("schedule"),
-                        ["Negate Source"] = policy.Get("srcaddr-negate", "no") == "enable" ? "yes" : "no",
-                        ["Negate Destination"] = policy.Get("dstaddr-negate", "no") == "enable" ? "yes" : "no",
-                        ["Security Profiles"] = inspection,
-                        ["Log"] = policy.Get("logtraffic") == "disable" ? "disabled" : policy.Get("logtraffic"),
-                        ["Hit Count"] = "unknown",
-                        ["Description"] = SecretRedactor.Redact(policy.Get("comments", ""))
-                    }));
-                }
+                    AddRule(policy, vdom);
             if (node.Name == "system global" && node.Kind == "config")
             {
                 var timeout = node.Get("admintimeout");
@@ -400,9 +529,10 @@ public static class FortiConfigParser
                     var hosts = admins.ToLookup(FromAnywhere, a => a.Name);
                     var unrestricted = hosts[true].ToList();
                     var unclear = hosts[null].ToList();
-                    Record("mgmt_acls", new(unrestricted.Count > 0 ? "Fail" : unclear.Count > 0 ? "Unknown" : "Pass",
+                    Record("mgmt_acls", new(unrestricted.Count > 0 ? "Fail" : unclear.Count > 0 || node.Incomplete ? "Unknown" : "Pass",
                         unrestricted.Count > 0 ? $"Unrestricted admin(s): {string.Join(", ", unrestricted)}"
                             : unclear.Count > 0 ? $"Trusted hosts not readable for admin(s): {string.Join(", ", unclear)}"
+                            : node.Incomplete ? "Not every admin account could be read"
                             : $"Trusted hosts enforced ({admins.Count} admins)", "Management Interface & Admin Trusthost ACLs"), vdom);
                 }
             }
@@ -443,8 +573,8 @@ public static class FortiConfigParser
             {
                 var policies = node.Children.Where(c => c.Kind == "edit").ToList();
                 // Status is "enable" unless the file says otherwise (FortiOS CLI reference, config firewall DoS-policy).
-                int enabled = policies.Count(p => p.Get("status", "enable") == "enable");
-                bool unclear = policies.Any(p => p.Get("status", "enable") is not ("enable" or "disable"));
+                int enabled = policies.Count(p => p.OrDefault("status", "enable") == "enable");
+                bool unclear = node.Incomplete || policies.Any(p => p.OrDefault("status", "enable") is not ("enable" or "disable"));
                 dosPolicyCount += enabled;
                 Record("zone_protection", new(enabled > 0 ? "Pass" : unclear ? "Unknown" : "Fail", $"{policies.Count} DoS policy entry(s), {enabled} enabled", "Untrust Zone / DoS Flood Protection"), vdom);
             }
@@ -457,8 +587,10 @@ public static class FortiConfigParser
                 Visit(child, vdom);
         }
         Visit(root, "root");
+        if (hiddenComments.Count > 0)
+            warnings.Add($"The comment of {hiddenComments.Count} polic{(hiddenComments.Count == 1 ? "y" : "ies")} ({Some(hiddenComments)}) could not be searched for secrets in time and is hidden.");
         if (otherProfiles.Count > 0)
-            warnings.Add($"Policies with only security profiles that the inspection check does not judge ({string.Join(", ", otherProfileKeys)}) need a manual check of their inspection: {otherProfiles.Count} ({Some(otherProfiles)}).");
+            warnings.Add($"Policies with only security profiles that the inspection check does not judge ({string.Join(", ", OtherProfileKeys.Where(k => otherProfileKeys.Contains(k)))}) need a manual check of their inspection: {otherProfiles.Count} ({Some(otherProfiles)}).");
         if (rules.Count == 0)
             throw new InvalidDataException(warnings.Count > 0
                 ? "No complete firewall policy entries were found: " + string.Join(" ", warnings)

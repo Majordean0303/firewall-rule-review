@@ -19,6 +19,9 @@ public static class EvidenceGuide
         """;
 
     public const string FortiAuditScript = """
+        config system console
+        set output standard
+        end
         get system status
         get system ha status
         show full-configuration system global
@@ -53,6 +56,7 @@ public static class EvidenceGuide
         new(PanosLabel, "Complete Running Backup", "configure -> show -> exit", "Config Mode CLI", "rulebase security/nat/decryption, mgt-config, interface-management-profile, zone, log-settings, snmp-setting, high-availability", "Full policy security scan, CIS/NIST control-plane hardening, SNMPv3, Syslog, Zone protection"),
         new(PanosLabel, "Tabular Policy Export", "Policies > Security > Export to CSV / PDF", "Web UI / Panorama", "Ordered rules, zones, addresses, applications, services, URL categories, profiles, log forwarding, tags, hit counts", "Offline policy table analysis & Panorama effective rulebase audit"),
 
+        new(FortiosLabel, "Session Setup", "config system console -> set output standard -> end", "Global Config", "Unpaged output without --More-- prompts", "Complete capture: no policy or setting lost between pages"),
         new(FortiosLabel, "System & Firmware", "get system status", "Operational CLI", "FortiOS version, model, serial number, VDOM mode, operation mode", "Firmware baseline & VDOM boundary verification"),
         new(FortiosLabel, "High Availability", "get system ha status && show full-configuration system ha", "Global / Operational", "HA mode (a-p/a-a), heartbeat interfaces (hbdev), session-pickup, encryption", "Cluster resilience & HA control-plane encryption"),
         new(FortiosLabel, "Global Management", "show full-configuration system global", "Global Config", "admintimeout, pre-login-banner, post-login-banner, admin-lockout-threshold, admin-lockout-duration, admin-ssh-v1, admin-https-ssl-versions", "Admin idle timeout, login banner, brute-force lockout & weak SSH/TLS check"),
@@ -103,6 +107,11 @@ public static class EvidenceGuide
     Required CSV columns: Name or Policy, Status, From, Source, To, Destination,
     Service, Action, Security Profiles, Log, Hit Count. Include VDOM, Schedule,
     Description and source/destination negation when available.
+    Turn paging off before the capture, or lines can be lost at the --More-- prompts:
+    config system console / set output standard / end (with VDOMs: in config global).
+    This setting is stored for all administrators; set output more brings paging back.
+    Not allowed to change it: page through to the end and compare the policy count.
+    With VDOMs, capture the complete configuration, or one file per VDOM.
     CLI: show full-configuration (in the authorized scope) captures policies and
     explicit defaults. Also collect get system status and get system ha status for model/FortiOS/HA context.
     For a focused policy scan: show full-configuration firewall policy
@@ -130,7 +139,8 @@ public static class EvidenceGuide
     COLLECTION QUALITY
     Preserve order, names, selectors and configuration structure. Remove credentials,
     private keys and secret values from collected files. Do not replace missing
-    evidence with zero, none or a passing value. No device changes are required.
+    evidence with zero, none or a passing value. No device changes are required,
+    apart from the optional FortiOS paging setting above.
     Findings apply to captured evidence, not an attestation of organizational compliance.
     """;
 }

@@ -205,6 +205,47 @@ public class ReviewFlowTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData("disable", false)]
+    [InlineData("enable", true)]
+    public async Task Hit_counters_are_only_asked_for_when_a_rule_is_active(string status, bool asks)
+    {
+        const string policy = "config firewall policy\nedit 1\nset name \"web\"\nset srcintf \"lan\"\nset dstintf \"wan\"\nset srcaddr \"app\"\nset dstaddr \"web\"\nset action accept\nset service \"HTTPS\"\nset status {0}\nnext\nend\n";
+        // The second file ends in a stray line, so the notice lists an import note instead of the plain text.
+        foreach (var text in new[] { policy, policy + "end\n" })
+        {
+            var conf = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".conf");
+            await File.WriteAllTextAsync(conf, string.Format(text, status));
+            try
+            {
+                var model = new MainViewModel();
+                await model.LoadAsync(conf);
+                Assert.True(model.HasReport);
+                Assert.Equal(asks, model.CanAddHitCounters);
+                Assert.Equal(asks, model.NoticeShowsHitCounters);
+                Assert.DoesNotContain("0 active rules", model.NoticeMessage);
+            }
+            finally { File.Delete(conf); }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task A_file_with_counters_and_only_disabled_rules_does_not_ask_for_counters()
+    {
+        var csv = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        await File.WriteAllTextAsync(csv, "Policy,Name,Status,From,To,Source,Destination,Service,Action,Security Profiles,Log,Hit Count\n1,web,disable,lan,wan,app,web,HTTPS,accept,default,all,5\n");
+        try
+        {
+            var model = new MainViewModel();
+            await model.LoadAsync(csv);
+            Assert.True(model.HasReport);
+            Assert.False(model.CanAddHitCounters);
+            Assert.False(model.NoticeShowsHitCounters);
+            Assert.DoesNotContain("hit counter", model.NoticeMessage);
+        }
+        finally { File.Delete(csv); }
+    }
+
     [AvaloniaFact]
     public async Task Side_navigation_is_the_only_page_selector()
     {

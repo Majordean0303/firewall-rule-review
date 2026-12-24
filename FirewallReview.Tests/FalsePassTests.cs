@@ -147,7 +147,7 @@ public class FalsePassTests
 
     [Theory]
     [InlineData("tcp/20-30", "Triggered", "Pass", "Triggered")]
-    [InlineData("tcp-3000-4000", "Triggered", "Triggered", "Pass")]
+    [InlineData("tcp/3000-4000", "Triggered", "Triggered", "Pass")]
     [InlineData("TCP_8000-9000", "Triggered", "Pass", "Pass")]
     [InlineData("tcp/24-79", "Pass", "Pass", "Pass")]
     [InlineData("TCP_1024-2000", "Pass", "Triggered", "Pass")]
@@ -168,12 +168,12 @@ public class FalsePassTests
     // SSH, Telnet, FTP and HTTP do not run over UDP; TFTP (69), SNMP (161) and NetBIOS (137, 138) do.
     [InlineData("udp/20-30", "Pass", "Pass", "Pass")]
     [InlineData("udp/22-30", "Pass", "Pass", "Pass")]
-    [InlineData("udp-60-70", "Pass", "Pass", "Triggered")]
+    [InlineData("udp/60-70", "Pass", "Pass", "Triggered")]
     [InlineData("tcp-60-70", "Pass", "Pass", "Pass")]
     [InlineData("udp/130-170", "Pass", "Triggered", "Triggered")]
     [InlineData("udp/53,20-30", "Pass", "Pass", "Pass")]
     [InlineData("udp/20-30, tcp/20-30", "Triggered", "Pass", "Triggered")]
-    [InlineData("tcp-udp-20-30", "Triggered", "Pass", "Triggered")]
+    [InlineData("tcp-udp/20-30", "Triggered", "Pass", "Triggered")]
     [InlineData("sctp/20-30", "Pass", "Pass", "Pass")]
     public void The_protocol_of_a_range_decides_which_services_it_permits(string service, string admin, string database, string cleartext) =>
         AssertService(ReviewForti(Forti(1, ("Service", service))), admin, database, cleartext);
@@ -306,6 +306,107 @@ public class FalsePassTests
              }
             }
             """);
-        AssertService(ReviewEngine.Analyze(palo, "Test"), "Triggered", "Pass", "Triggered");
+        // Joined by dashes only, the name may also stand for the two ports 20 and 30; port 20 is in it either way.
+        AssertService(ReviewEngine.Analyze(palo, "Test"), "Needs evidence", "Pass", "Triggered");
+    }
+
+    // ---- Service names must never stop a review, and two named ports are no proof of a range ----
+
+    [Theory]
+    // Full-width, Arabic and Devanagari digits are digits too; the range is read as it is written.
+    [InlineData("\u30B5\u30FC\u30D3\u30B9_\uFF11\uFF10-\uFF12\uFF10", "Pass", "Pass", "Triggered")]
+    [InlineData("tcp/\u0662\u0660-\u0663\u0660", "Triggered", "Pass", "Triggered")]
+    [InlineData("tcp/\u0968\u0966-\u0969\u0966", "Triggered", "Pass", "Triggered")]
+    [InlineData("\uFF54\uFF43\uFF50\uFF0F\uFF12\uFF10\uFF0D\uFF13\uFF10", "Triggered", "Pass", "Triggered")]
+    [InlineData("tcp/\uFF12\uFF12", "Triggered", "Pass", "Pass")]
+    // Numbers that fit no port, an int or a long.
+    [InlineData("tcp/99999-99999", "Pass", "Pass", "Pass")]
+    [InlineData("site-4294967296-99999999999999999999", "Pass", "Pass", "Pass")]
+    [InlineData("tcp/99999999999999999999-20", "Pass", "Pass", "Triggered")]
+    [InlineData("\uD800-1-2-\uDC00", "Pass", "Pass", "Pass")]
+    [InlineData("---", "Pass", "Pass", "Pass")]
+    public void No_service_name_stops_a_review(string service, string admin, string database, string cleartext)
+    {
+        AssertService(ReviewForti(Forti(1, ("Service", service))), admin, database, cleartext);
+        AssertService(ReviewPalo(Palo(1, ("Service", service))), admin, database, cleartext);
+    }
+
+    [Fact]
+    public void Very_long_service_names_do_not_stop_a_review()
+    {
+        foreach (var part in new[] { "7-", "7 ", "7", "tcp-", "tcp 7-9 ", "-", " " })
+            Assert.Single(ReviewForti(Forti(1, ("Service", "x" + string.Concat(Enumerable.Repeat(part, 20_000)) + "."))).Rules);
+    }
+
+    [Fact]
+    public void Other_number_fields_with_unusual_digits_or_huge_numbers_do_not_stop_a_review()
+    {
+        foreach (var number in new[] { "\u0662\u0660", "\uFF11\uFF10", new string('9', 400) })
+        {
+            Assert.Equal("Needs evidence", Alert(ReviewForti(Forti(1, ("Hit Count", number))), "ALT-EVD-001").Status);
+            Assert.Equal("Pass", Alert(ReviewForti(Forti(1, ("Source", $"10.0.0.0/{number}"), ("Destination", $"{number}.0.0.0/8"))), "ALT-HYG-005").Status);
+            FortiConfigParser.Parse($$"""
+                config system global
+                    set admintimeout {{number}}
+                end
+                config system password-policy
+                    set status enable
+                    set minimum-length {{number}}
+                end
+                config firewall policy
+                    edit {{number}}
+                        set action accept
+                        set service "tcp/{{number}}-{{number}}"
+                    next
+                end
+                """);
+            PanosParser.Parse($$"""
+                mgt-config {
+                 password-complexity {
+                  enabled yes;
+                  minimum-length {{number}};
+                 }
+                }
+                deviceconfig {
+                 setting {
+                  management {
+                   idle-timeout {{number}};
+                  }
+                 }
+                }
+                rulebase {
+                 security {
+                  rules {
+                   app {
+                    service tcp-{{number}}-{{number}};
+                    action allow;
+                   }
+                  }
+                 }
+                }
+                app vsys1 {{number}} -
+                """);
+        }
+    }
+
+    [Theory]
+    [InlineData("udp-500-4500", "Needs evidence", "Needs evidence", "Pass")]
+    [InlineData("tcp-443-10443", "Needs evidence", "Needs evidence", "Pass")]
+    [InlineData("tcp-443-9443", "Needs evidence", "Needs evidence", "Pass")]
+    [InlineData("tcp-88-464", "Pass", "Needs evidence", "Needs evidence")]
+    [InlineData("tcp-53-853", "Pass", "Needs evidence", "Needs evidence")]
+    [InlineData("TCP-3000-4000", "Needs evidence", "Needs evidence", "Pass")]
+    [InlineData("20-30-tcp", "Needs evidence", "Pass", "Triggered")]
+    [InlineData("vpn-udp-500-4500-dc", "Needs evidence", "Needs evidence", "Pass")]
+    [InlineData("tcp-22-10443", "Triggered", "Needs evidence", "Needs evidence")]
+    [InlineData("tcp-443-3306", "Pass", "Triggered", "Pass")]
+    [InlineData("tcp-7000-7100", "Pass", "Pass", "Pass")]
+    // Any other separator before the numbers leaves the dash between them to mean a range.
+    [InlineData("tcp/20-30", "Triggered", "Pass", "Triggered")]
+    [InlineData("tcp_20-30", "Triggered", "Pass", "Triggered")]
+    public void Two_ports_joined_to_the_protocol_by_dashes_are_no_proof_of_a_range(string service, string admin, string database, string cleartext)
+    {
+        AssertService(ReviewForti(Forti(1, ("Service", service))), admin, database, cleartext);
+        AssertService(ReviewPalo(Palo(1, ("Service", service))), admin, database, cleartext);
     }
 }

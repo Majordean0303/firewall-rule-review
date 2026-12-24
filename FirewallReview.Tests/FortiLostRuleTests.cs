@@ -208,6 +208,41 @@ public class FortiLostRuleTests
         Assert.Equal(input.Rules[0].Get("Description") == "[REDACTED]", input.ImportWarnings.Any(w => w.Contains("(1)") && w.Contains("hidden")));
     }
 
+    /// <summary>Damages every line of a capture of two VDOMs in turn. Whatever changes in the rules, the user must see a note, and no damage may stop the import.</summary>
+    [Theory]
+    [InlineData("lost")]
+    [InlineData("start lost")]
+    [InlineData("end lost")]
+    [InlineData("open quote")]
+    [InlineData("last quote lost")]
+    public void No_damaged_line_changes_the_rules_without_a_note(string damage)
+    {
+        var lines = ("config vdom\nedit A\n" + Table(Policy(1), Policy(2, "        set status disable\n        set comments \"two\nlines\"\n"), Policy(3)) + "next\nedit B\n" + Table(Policy(1, "        set status disable\n")) + "next\nend\n").Split('\n');
+        static string[] Fields(PolicyInput input) => input.Rules.Select(r => string.Join("|", r.Fields)).ToArray();
+        var expected = Fields(FortiConfigParser.Parse(string.Join('\n', lines)));
+        var silent = new List<string>();
+        for (int i = 0; i < lines.Length - 1; i++)
+        {
+            var line = lines[i].Trim();
+            // A setting that is gone without a trace cannot be noticed; one that is still partly there must be.
+            if ((damage == "lost" && line.StartsWith("set ")) || (damage == "last quote lost" && !line.EndsWith('"')))
+                continue;
+            var damaged = lines.ToList();
+            damaged[i] = damage switch
+            {
+                "lost" => "",
+                "start lost" => line[Math.Min(3, line.Length)..],
+                "end lost" => line.Split(' ')[0] + (line.Contains(' ') ? " " + line.Split(' ')[1] : ""),
+                "open quote" => line + " \"",
+                _ => line[..^1]
+            };
+            var input = FortiConfigParser.Parse(string.Join('\n', damaged));
+            if (!expected.SequenceEqual(Fields(input)) && input.ImportWarnings.Count == 0)
+                silent.Add($"{i + 1}: {damaged[i]}");
+        }
+        Assert.Empty(silent);
+    }
+
     [Fact]
     public void The_guide_says_how_to_turn_paging_off()
     {

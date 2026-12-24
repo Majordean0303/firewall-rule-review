@@ -18,6 +18,8 @@ public static class FortiConfigParser
         /// <summary>Settings the file shows as empty ('' in a full capture). They read as not set.</summary>
         public HashSet<string> Empty { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<Node> Children { get; } = [];
+        /// <summary>The VDOM of the CLI session this section was captured in, when the file shows it.</summary>
+        public string? Vdom { get; init; }
         /// <summary>Part of this section is missing or could not be read, so a setting it does not show is unknown.</summary>
         public bool Incomplete { get; set; }
         /// <summary>Settings appeared where only entries belong: the "edit" line before them was lost.</summary>
@@ -32,6 +34,10 @@ public static class FortiConfigParser
             Unreadable.Remove(key);
             Empty.Remove(key);
         }
+        public bool SameAs(Node other) =>
+            Kind == other.Kind && Name == other.Name && Incomplete == other.Incomplete && Unreadable.SetEquals(other.Unreadable) &&
+            Values.Count == other.Values.Count && Values.All(v => other.Values.TryGetValue(v.Key, out var value) && value == v.Value) &&
+            Children.Count == other.Children.Count && Children.Zip(other.Children).All(pair => pair.First.SameAs(pair.Second));
     }
 
     /// <summary>The members of a setting, joined with commas. A full capture prints an empty value as '', which is no member.</summary>
@@ -177,6 +183,21 @@ public static class FortiConfigParser
     private static string Some(IReadOnlyCollection<int> numbers) => string.Join(", ", numbers.Take(8)) + (numbers.Count > 8 ? $", … ({numbers.Count} in all)" : "");
     private static string Some(IReadOnlyCollection<string> names) => string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", …" : "");
 
+    /// <summary>One policy table of the file, or one of several captures of it.</summary>
+    private sealed record Capture(string Vdom, bool Named)
+    {
+        private string? label;
+        public List<Node> Entries { get; init; } = [];
+        public Dictionary<string, Node> ById { get; init; } = new(StringComparer.Ordinal);
+        /// <summary>What the review shows as VDOM.</summary>
+        public string Label { get => label ?? Vdom; set => label = value; }
+        public void Add(Node entry)
+        {
+            Entries.Add(entry);
+            ById.Add(entry.Name, entry);
+        }
+    }
+
     private static readonly string[] UserKeys = ["users", "groups"];
     private static readonly string[] InspectionKeys = ["av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-group"];
     private static readonly string[] OtherProfileKeys = ["dnsfilter-profile", "emailfilter-profile", "spamfilter-profile", "dlp-profile", "dlp-sensor", "file-filter-profile",
@@ -226,6 +247,7 @@ public static class FortiConfigParser
         var unread = new List<int>();
         var lostEntries = new List<int>();
         var textsWithPolicies = new List<int>();
+        string? session = null;
         var (lines, numbers, pagers) = ReadLines(raw, token);
         if (pagers > 0)
         {
@@ -277,7 +299,7 @@ public static class FortiConfigParser
                 }
                 if (stack.Count >= 128)
                     throw new InvalidDataException("FortiOS configuration nesting exceeds 128 levels. Check that the file is a FortiOS configuration.");
-                var node = new Node(kind, line[(split + 1)..].Trim('"'));
+                var node = new Node(kind, line[(split + 1)..].Trim('"')) { Vdom = stack.Count == 1 ? session : null };
                 stack.Peek().Children.Add(node);
                 stack.Push(node);
             }
@@ -353,8 +375,22 @@ public static class FortiConfigParser
                     while (stack.Count > 1)
                         CloseUnfinished();
                 }
+                // The VDOM of the session: from "edit <name>" at the "(vdom)" prompt, or from the prompt a policy capture was started at.
+                var (place, command) = (prompt.Groups[1].Value, prompt.Groups[2].Value.Trim());
+                if (place.Length == 0 || place == "global")
+                    session = null;
+                else if (place == "vdom" && command.StartsWith("edit ", StringComparison.Ordinal))
+                    session = command[5..].Trim().Trim('"');
+                else if (command.StartsWith("show ", StringComparison.Ordinal) && command.Contains("firewall policy", StringComparison.Ordinal))
+                    session = place;
             }
-            else if (stack.Count > 1)
+            else if (stack.Count == 1)
+            {
+                // FortiOS answers "edit <vdom>" with "current vf=<vdom>:<index>".
+                if (line.StartsWith("current vf=", StringComparison.Ordinal) && line.LastIndexOf(':') is > 11 and var colon)
+                    session = line[11..colon];
+            }
+            else
             {
                 unread.Add(numbers[i]);
                 stack.Peek().Incomplete = true;
@@ -417,19 +453,58 @@ public static class FortiConfigParser
             }
             cis[key] = check;
         }
+        // The policy tables of the file. The same VDOM can appear more than once: captured twice, or two VDOMs the file does not name.
+        var captures = new List<Capture>();
+        int repeated = 0;
         var otherProfiles = new List<string>();
-        var otherProfileKeys = new HashSet<string>();
         var hiddenComments = new List<string>();
+        void Collect(IEnumerable<Node> entries, string vdom, bool named)
+        {
+            var capture = new Capture(vdom, named);
+            foreach (var entry in entries)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!capture.ById.TryGetValue(entry.Name, out var earlier))
+                    capture.Add(entry);
+                else if (earlier.SameAs(entry))
+                    repeated++;
+                else
+                {
+                    // One table holds an ID once: another capture starts here.
+                    Keep(capture);
+                    capture = new Capture(vdom, named);
+                    capture.Add(entry);
+                }
+            }
+            Keep(capture);
+        }
+        void Keep(Capture capture)
+        {
+            if (capture.Entries.Count == 0)
+                return;
+            for (int k = 0; k < captures.Count; k++)
+            {
+                var other = captures[k];
+                if (other.Named && capture.Named && other.Vdom != capture.Vdom)
+                    continue;
+                var (small, large) = capture.Entries.Count <= other.Entries.Count ? (capture, other) : (other, capture);
+                if (!small.Entries.All(e => large.ById.TryGetValue(e.Name, out var same) && same.SameAs(e)))
+                    continue;
+                // The same policies again, or a longer capture of them: keep the longer one, under the name the file gives.
+                repeated += small.Entries.Count;
+                var name = other.Named ? other : capture;
+                captures[k] = large with { Vdom = name.Vdom, Named = name.Named };
+                return;
+            }
+            captures.Add(capture);
+        }
         void AddRule(Node policy, string vdom)
         {
             if (rules.Count >= 100000)
                 throw new InvalidDataException("Policy export exceeds 100,000 rules.");
             var inspection = Inspection(policy);
             if (inspection == "unknown" && OtherProfileKeys.Any(policy.Has))
-            {
                 otherProfiles.Add(policy.Name);
-                otherProfileKeys.UnionWith(OtherProfileKeys.Where(policy.Has));
-            }
             // FortiOS 7 keeps IPv6 addresses (srcaddr6/dstaddr6) and user groups apart from srcaddr/users. Both widen what the
             // policy matches, so the broad-access checks read the combined members; the IPv6 fields also stay separate so a
             // shadow check never treats an IPv4-only rule as covering IPv6 traffic.
@@ -483,18 +558,17 @@ public static class FortiConfigParser
                 ["Description"] = Comment()
             }));
         }
-        void Visit(Node node, string vdom)
+        void Visit(Node node, string vdom, bool named)
         {
             token.ThrowIfCancellationRequested();
             if (node.Name == "vdom" && node.Kind == "config")
             {
                 foreach (var child in node.Children)
-                    Visit(child, child.Name);
+                    Visit(child, child.Name, true);
                 return;
             }
             if (IsPolicyTable(node))
-                foreach (var policy in node.Children.Where(c => c.Kind == "edit"))
-                    AddRule(policy, vdom);
+                Collect(node.Children.Where(c => c.Kind == "edit"), vdom, named);
             if (node.Name == "system global" && node.Kind == "config")
             {
                 var timeout = node.Get("admintimeout");
@@ -584,13 +658,37 @@ public static class FortiConfigParser
                 policy6Count += node.Children.Count(c => c.Kind == "edit");
 
             foreach (var child in node.Children)
-                Visit(child, vdom);
+                Visit(child, child.Vdom ?? vdom, named || child.Vdom is not null);
         }
-        Visit(root, "root");
+        Visit(root, "root", false);
+
+        if (repeated > 0)
+            warnings.Add($"{repeated} repeated firewall policy entr{(repeated == 1 ? "y was" : "ies were")} read once: the file holds the same policies, with the same settings, more than once.");
+        // Captures that differ come from different VDOMs or different times. Comparing them would call policies shadowed that are not.
+        var unnamed = captures.Where(c => !c.Named).ToList();
+        if (unnamed.Count > 0 && captures.Count > 1)
+        {
+            for (int k = 0; k < unnamed.Count; k++)
+                unnamed[k].Label = $"unknown (capture {k + 1})";
+            warnings.Add($"The file holds {captures.Count} different captures of firewall policies, {unnamed.Count} of them without a VDOM name. Those are listed as VDOM {Some(unnamed.Select(c => $"'{c.Label}'").ToList())} and are not compared with other captures for shadowing. Open one VDOM at a time, or capture the complete configuration, which names each VDOM.");
+        }
+        foreach (var same in captures.Where(c => c.Named).GroupBy(c => c.Vdom).Where(g => g.Count() > 1))
+        {
+            int number = 1;
+            foreach (var later in same.Skip(1))
+                later.Label = $"{later.Vdom} (capture {++number})";
+            warnings.Add($"The file holds {number} different captures of the firewall policies of VDOM '{same.Key}'. The later ones are listed as VDOM {Some(same.Skip(1).Select(c => $"'{c.Label}'").ToList())} and are not compared with the first for shadowing. Open the current capture alone.");
+        }
+        foreach (var capture in captures)
+            foreach (var policy in capture.Entries)
+            {
+                token.ThrowIfCancellationRequested();
+                AddRule(policy, capture.Label);
+            }
         if (hiddenComments.Count > 0)
             warnings.Add($"The comment of {hiddenComments.Count} polic{(hiddenComments.Count == 1 ? "y" : "ies")} ({Some(hiddenComments)}) could not be searched for secrets in time and is hidden.");
         if (otherProfiles.Count > 0)
-            warnings.Add($"Policies with only security profiles that the inspection check does not judge ({string.Join(", ", OtherProfileKeys.Where(k => otherProfileKeys.Contains(k)))}) need a manual check of their inspection: {otherProfiles.Count} ({Some(otherProfiles)}).");
+            warnings.Add($"Policies with only security profiles that the inspection check does not judge ({string.Join(", ", OtherProfileKeys.Where(k => captures.Any(c => c.Entries.Any(e => e.Has(k)))))}) need a manual check of their inspection: {otherProfiles.Count} ({Some(otherProfiles)}).");
         if (rules.Count == 0)
             throw new InvalidDataException(warnings.Count > 0
                 ? "No complete firewall policy entries were found: " + string.Join(" ", warnings)

@@ -23,9 +23,10 @@ public sealed record RuleRow(PolicyRule Rule, string Risk, FirewallVendor Vendor
     public string Destination => Rule.Get(Vendor == FirewallVendor.PaloAlto ? "Destination Address" : "Destination");
     public string Service => Rule.Get("Service");
     public string Hits => Rule.Get(Vendor == FirewallVendor.PaloAlto ? (Rule.Fields.ContainsKey("Rule Usage Hit Count") ? "Rule Usage Hit Count" : "Rule Usage Rule Usage") : "Hit Count");
-    public string Evidence => SecretRedactor.Redact((Findings is { Count: > 0 }
-        ? "=== SECURITY FINDINGS & RISK TRIGGERS ===" + Environment.NewLine + string.Join(Environment.NewLine, Findings.Select(f => "• " + f)) + Environment.NewLine + Environment.NewLine + "=== CAPTURED POLICY FIELDS ===" + Environment.NewLine
-        : "") + string.Join(Environment.NewLine, Rule.Fields.Select(p => $"{p.Key}: {p.Value}")));
+    public string Evidence => (Findings is { Count: > 0 }
+        ? "=== SECURITY FINDINGS & RISK TRIGGERS ===" + Environment.NewLine + string.Join(Environment.NewLine, Findings.Select(f => "• " + SecretRedactor.Redact(f))) + Environment.NewLine + Environment.NewLine + "=== CAPTURED POLICY FIELDS ===" + Environment.NewLine
+        : "") + string.Join(Environment.NewLine, Rule.Fields.Select(p =>
+            PolicyReader.IsFreeText(p.Key) ? $"{p.Key}: {SecretRedactor.RedactComment(p.Value)}" : SecretRedactor.Redact($"{p.Key}: {p.Value}")));
 
     public string RiskBadgeForeground => Risk switch
     {

@@ -3,89 +3,219 @@ using System.Text.RegularExpressions;
 namespace FirewallReview.Core;
 
 /// <summary>
-/// Redacts passwords, pre-shared keys, SNMP communities, and secret hashes before emitting
-/// configuration evidence or report text.
+/// Hides passwords, pre-shared keys, SNMP communities and secret hashes before evidence or report text is shown.
+/// <see cref="RedactComment"/> is for free text such as rule comments, <see cref="Redact"/> for configuration lines.
 /// </summary>
-public static partial class SecretRedactor
+public static class SecretRedactor
 {
     private const string Mark = "[REDACTED]";
 
-    // ---- Words of the free-text rules. A rule comment is prose, so the connector and the filler words between
-    // the name of a secret and its value ("PSK = x", "the password is now x") must never be taken for the value.
-    private const string Space = @"[^\S\r\n]";
-    private const string Strong = @"(?:pass(?:word|wort|wd|phrase|code)|pwd|psk(?:secret)?|phash|secret(?:[-_ ]key)?|(?:pre[-_ ]?)?shared[-_ ]key|(?:api|wpa2?|wep|encryption)[-_ ]?key)s?\d{0,3}(?!\w)";
-    // These words also have ordinary meanings, so without a connector only a value that looks like a secret is hidden.
-    private const string Weak = @"(?<![A-Za-z])(?:key|token|community(?:[-_ ]string)?)s?\d{0,3}(?!\w)";
-    private const string Label = @"(?<![A-Za-z])(?:creds?|credentials?|pass|pw)(?!\w)";
-    private const string Suffix = @"(?:[-_]\w{1,30}){0,3}(?!\w)[*`""'”’)\]]{0,2}";
-    private const string Word = Space + @"+(?!\[REDACTED)(?:[^\s=:,;""'＝：→>]*[^\s=:,;.""'＝：→>-]|-(?=\s))";
-    private const string About = "(?:" + Space + "+(?:for|of|on|at|to|in|from)(?:" + Word + "){1,4}?)?";
-    private const string Symbol = Space + @"*-*[:=＝：→>|]+\s*";
-    private const string Verb = "(?:['’]s)?(?:" + Space + "+value)?" + Space + "+(?:is|was|are|were|equals|now|(?:will|should|must|to|has|have)" + Space + "+(?:be|been)|(?:set|changed|reset|updated)" + Space + "+to)" + Space + "+";
-    private const string Filler = @"(?>(?:(?:is|now|still|currently|temporarily|value|equals|the|a|an|new|old|(?:set|changed|reset)" + Space + "+to|enc|ascii|hex|encrypted|clear|[0-9]|[^\\w\\s\"'“‘«„`\\\\\\[(]{1,3})" + Space + "+)*)";
-    private const string Quoted = @"(?:\\""[^""\r\n]*(?:""|(?=[\r\n])|\z)|""(?:\\.|[^""\\\r\n])*(?:""|(?=[\r\n])|\z)|'[^'\r\n]*(?:'|(?=[\r\n])|\z)|`[^`\r\n]*(?:`|(?=[\r\n])|\z)|‘[^’\r\n]*(?:’|(?=[\r\n])|\z)|[“„«][^”“»\r\n]*(?:[”“»]|(?=[\r\n])|\z))";
-    private const string Value = @"(?!\[REDACTED PRIVATE)(?:" + Quoted + @"|\S*[^\s,;.)]|\S)";
-    // What usually follows "password", "secret", "community" in a sentence that holds no secret. Any other word is hidden: rather too much than too little.
-    private const string OrdinaryWord = @"\(?(?:" +
-        "for|of|on|at|to|in|into|from|after|before|by|with|without|via|until|per|when|if|as|than|that|this|these|and|or|but|is|are|was|were|be|been|being|has|have|had|must|should|shall|will|can|cannot|may|not|no|never|see|using|during|between|under|over|which|who|where|because|since|while|it|its|we|they|our|your|their|does|do|did|a|an|the|any|all|each|every|only|always|already|there|" +
-        "reset|portal|policy|policies|change|changed|changing|manager|management|server|service|vault|rotation|rotate|rotated|sync|synchroni[sz]ation|expiry|expiration|expire|expired|protected|protection|self|recovery|recover|requirement|required|based|less|account|holder|exchange|store|stored|storage|safe|update|updated|complexity|length|history|lockout|hash|hashes|hashing|generator|generation|app|application|tool|system|database|access|authentication|login|prompt|page|form|field|file|audit|review|reviewed|check|test|team|project|group|user|owner|customer|partner|business|edition|center|centre|hub|forum|health|college|school|clinic|cloud|network|ring|bucket|broker|issuer|validation|lifetime|refresh|renewal|request|provider|endpoint|gateway|proxy|card|contact|escrow|distribution|agreement|replication|filter|spraying|stuffing|attack|cracking|guessing|enforcement|enforced|free|scanning|scanner|detection|leak|handling|usage|migration|rollout|documentation|documented|ticket|helpdesk|support|process|procedure|entry|name|type|index|id|input|verification|notice|notification|mail|email|event|area|housing|wifi|meeting|garden|pharmacy|care|library|radio|" +
-        "needed|need|managed|known|unknown|mandatory|optional|set|kept|held|owned|shared|valid|sent|given|provided|available|missing|disabled|enabled|same|different|compromised|recorded|saved|located|configured|handled|maintained|assigned|issued|due|used" +
-        @")s?(?:[/-][A-Za-z]+)*[.,;:!?)]*";
-    private const string NotOrdinary = "(?!" + OrdinaryWord + @"(?:\s|\z))";
-    // A device command names its secret directly. A connector, or an ordinary word with more text after it, means prose, which the free-text rules have read.
-    private const string NotProse = @"(?![-:=＝：→>]+(?:\s|\z))(?!" + OrdinaryWord + Space + @"+\S)";
-    private const string ManySecrets = @"(?:pass(?:words|wds|codes|phrases?)|pwds|psks|secrets)(?!\w)";
+    // ---- Free text --------------------------------------------------------------------------------------------
 
-    // A token that looks like a secret wherever it stands: six characters or more, letters with digits or signs, and no ticket number or protocol name.
-    private const string Lookalike = @"(?!\[REDACTED)(?!\w+://)(?!(?:CHG|INC|REQ|RITM|TASK|SCTASK|PRB|CR|SR|TICKET|SITE|VLAN|PORT|TCP|UDP|AES|SHA|MD|IKEv?|SNMPv?)[-#/]?\d)(?=\S{6})(?=\S*[A-Za-z])(?=\S*[0-9!@#$%^&*?~+=])" + Value;
-
-    private static (Regex, string) Rule(string pattern, string replacement = "$1" + Mark) =>
-        (new(pattern, RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)), replacement);
-
-    private static readonly (Regex Pattern, string Replacement)[] Rules =
+    // Names of a secret. Anything written directly behind one ("pskZebra", "psk1") counts as the next word.
+    private static readonly string[] SecretAnywhere = ["password", "passwort", "passwd", "passw", "passphrase", "passcode", "secret", "pwd"];
+    private static readonly string[] SecretAtStart = ["psk", "phash"];
+    private static readonly string[] SecretAtEnd = ["psk", "phash", "key", "token", "community", "communitie", "pass"];
+    private static readonly string[] SecretAlone = ["pw", "cred", "credential"];
+    private static readonly string[] NoSecret =
     [
-        (new(@"-----BEGIN (?<kind>[^\r\n]*PRIVATE KEY)-----[\s\S]*?(?:-----END \k<kind>-----|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "[REDACTED PRIVATE KEY]"),
-        // Free text: a passphrase or a list of secrets runs to the end of the sentence.
-        Rule("(" + ManySecrets + "(?:" + About + "(?:" + Symbol + "|" + Verb + NotOrdinary + ")|" + Space + "+" + NotOrdinary + ")" + Filler + NotOrdinary + @")(?:(?!\.\s|;)[^\r\n])*[^\s;.]"),
-        // Free text: "PSK = x", "PSK for site B: x", "password (temporary) -> x".
-        Rule("(" + Strong + Suffix + "(?:" + Word + "){0,5}?" + Symbol + Filler + ")" + Value),
-        Rule("((?:" + Weak + "|" + Label + ")" + Suffix + About + Symbol + Filler + ")" + Value),
-        // Free text: "the PSK changed from x to y".
-        Rule("((?:" + Strong + "|" + Weak + ")" + Space + "+(?:(?:is|was|has been)" + Space + "+)?(?:changed|updated|reset)" + Space + "+from" + Space + "+)" + Value + "(" + Space + "+to" + Space + "+)" + Value, "$1" + Mark + "$2" + Mark),
-        // Free text: "the password is x", "PSK for site B was set to x", "PSK site B is x".
-        Rule("((?:" + Strong + "|" + Weak + @")[""'”’]?" + About + Verb + Filler + ")" + NotOrdinary + Value),
-        Rule("(" + Strong + Space + "+" + NotOrdinary + @"(?!\[REDACTED)\S+(?:" + Word + "){0,3}?" + Space + "+(?:is|was|are|were)" + Space + "+" + Filler + ")" + NotOrdinary + Value),
-        // Free text and brace-style statements: "psk x", "community x;".
-        Rule("(" + Strong + Space + "+" + Filler + ")" + NotOrdinary + Value),
-        Rule("(" + Strong + @")(?=\\?[""“][^\s""=:,;\]}])" + Quoted),
-        Rule(@"((?:^\s*|\bsnmp\S*" + Space + "+)(?:community(?:[-_ ]string)?|(?:auth|priv)pwd)" + Space + "+" + Filler + ")" + NotOrdinary + Value),
-        Rule("((?:" + Weak + "|" + Label + ")" + Space + "+" + Filler + ")(?:" + Lookalike + "|" + Quoted + ")"),
-        // Free text: "password for vpn x1", "PSK, x1" and "x1 is the PSK", when x1 looks like a secret.
-        Rule("(" + Strong + "(?:" + About + Space + "+|[,;]" + Space + "+))" + Lookalike),
-        Rule(@"(?<![^\s,;(])" + Lookalike + "(?=" + Space + "+(?:is|as)" + Space + "+(?:(?:the|a|an|our|new|old|vpn)" + Space + "+)*(?:" + Strong + "|" + Weak + "))", Mark),
-        // Cisco / general CLI secrets
-        Rule(@"^(\s*enable\s+(?:secret|password)\s+(?:\d+\s+)?)" + NotProse + @"\S+"),
-        Rule(@"^(\s*username\s+\S+.*?\b(?:secret|password)\s+(?:\d+\s+)?)" + NotProse + @"\S+"),
-        Rule(@"^(\s*snmp-server\s+community\s+)\S+"),
-        Rule(@"^(\s*snmp-server\s+user\s+\S+.*?\b(?:auth|priv)\s+\S+\s+)\S+"),
-        Rule(@"(\b(?:crypto\s+isakmp\s+key|pre-shared-key)\s+)" + NotProse + @"\S+"),
-        // FortiOS set <secret-key> <value> (supports ENC ... or quoted strings)
-        Rule(@"^(\s*set\s+(?:passwd|password|secret|psksecret|auth-pwd|priv-pwd|bind-password|api-key|private-key|key)\s+(?:ENC\s+)?)" + NotProse + @"(?:""[^""]*""|\S+)"),
-        // Shared device-evidence rules (kept in line with the sibling backup tool's sharing redactor)
-        Rule(@"(\b(?:key-string|passphrase|wpa-psk|shared-secret|auth-password|priv-password)[ \t]+(?:(?:ascii|hex|encrypted|clear|ENC|aes|[0-9])[ \t]+)*)" + NotProse + @"(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)"),
-        Rule(@"((?:\b(?:tacacs-server|radius-server)[^\r\n]*?\bkey[ \t]+|\bencryption-key[ \t]+)(?:[0-9][ \t]+)?)" + NotProse + @"(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)"),
-        Rule(@"(\b(?:auth[ \t]+(?:md5|sha(?:-?\d+)?)|priv[ \t]+(?:aes(?:[ \t]+\d+)?|des|3des))[ \t]+(?:[0-9][ \t]+)?)(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)")
+        "monkey", "donkey", "turkey", "turnkey", "hockey", "jockey", "whiskey", "mickey", "secretary", "secretaries", "secretariat", "pskov",
+        "bypass", "compass", "encompass", "overpass", "underpass", "trespass", "surpass"
     ];
 
-    // ---- After the first secret of a line, "or x", "site B: x" and tokens such as "Winter42!" are most likely secrets too.
-    private static readonly (Regex Pattern, string) RestOfLine = Rule(@"(?<=\[REDACTED\])[^\r\n]+");
-    private static readonly (Regex Pattern, string) Alternative = Rule(@"((?<=^" + Space + "*)(?:or|and|then|[/&|+])" + Space + "*)(?!(?:" + Facts + ")\\b)(?!\\[REDACTED)(?!" + Strong + "|" + Weak + ")" + NotOrdinary + Value);
-    private static readonly (Regex Pattern, string) Pair = Rule(@"((?<![\w-])(?!(?:" + Facts + @"|\d+)" + Symbol + @")[\w-]+" + Symbol + ")(?!//)(?!\\[REDACTED)" + Value);
-    private static readonly (Regex Pattern, string) Leftover = Rule(@"(?<![^\s,;(])" + Lookalike, Mark);
-    private const string Facts = "owner|contact|ticket|change|chg|inc|req|request|requested|date|expires|expiry|valid|until|approved|approver|by|site|zone|vlan|port|see|ref|reference|note|team|created|updated|review|reviewed|https?";
+    // What follows the name of a secret in a text that holds none: "password reset portal", "key account".
+    // Any other word may be the secret itself, so keep these lists short.
+    private static readonly string[] OrdinaryNext =
+    [
+        "reset", "portal", "policy", "policies", "change", "changes", "management", "manager", "rotation", "vault", "expiry", "expiration", "recovery",
+        "protected", "protection", "complexity", "history", "lockout", "requirement", "requirements", "generator", "synchronization", "synchronisation", "less"
+    ];
+    // "key", "token", "community" and "pass" also have meanings of their own.
+    private static readonly string[] OrdinaryNextOther =
+    [
+        "account", "accounts", "server", "servers", "service", "services", "center", "centre", "health", "college", "school", "clinic", "forum", "hub",
+        "ring", "broker", "issuer", "exchange", "distribution", "through", "traffic"
+    ];
+    private static readonly string[] Connectors =
+        ["is", "are", "was", "were", "be", "been", "being", "as", "equals", "equal", "now", "use", "uses", "used", "using", "set", "ist"];
 
-    private static readonly string[] Hints = ["pass", "secret", "key", "community", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN", "pw", "cred"];
+    /// <summary>
+    /// Hides the secret in a rule comment or another free text. From the first name of a secret on, the rest of the text is
+    /// replaced, because prose has too many ways to state a value. The text stays whole only when an ordinary word follows and
+    /// nothing after it can introduce or be a value. When the value may stand before the name ("x is the PSK"), all text is hidden.
+    /// One pass without regular expressions: the time depends on the length alone and there is no limit to run into.
+    /// </summary>
+    public static string RedactComment(string? input)
+    {
+        if (string.IsNullOrEmpty(input))
+            return string.Empty;
+        var text = input.AsSpan();
+        ReadOnlySpan<char> previous = default;
+        int open = -1, kept = -1;                    // end of a secret name whose next word is not read yet; end of the first one an ordinary word followed
+        bool openOther = false, openAll = false, keptAll = false, afterOrdinary = false;
+        bool valueBefore = false, signInClause = false;  // what was read so far may state a value for a name that follows
 
+        for (int i = 0; i < text.Length;)
+        {
+            if (char.IsLetterOrDigit(text[i]))
+            {
+                int start = i;
+                while (i < text.Length && char.IsLetterOrDigit(text[i]))
+                    i++;
+                var word = text[start..i];
+                if (open < 0)
+                {
+                    if (kept >= 0 && (IsOneOf(word, Connectors) || LooksLikeSecret(word, 1) || (afterOrdinary && IsOneOf(word, ["to", "from"]))))
+                        return Hide(input, kept, keptAll);
+                    afterOrdinary = false;
+                    int end = SecretNameEnd(word, previous, out openOther);
+                    previous = word;
+                    if (end < 0)
+                    {
+                        valueBefore |= IsOneOf(word, Connectors) || LooksLikeSecret(word, 6);
+                        continue;
+                    }
+                    open = start + end;
+                    openAll = valueBefore || signInClause;
+                    word = word[end..];
+                    if (word.IsEmpty)
+                        continue;
+                }
+                if (!IsOneOf(word, OrdinaryNext) && !(openOther && IsOneOf(word, OrdinaryNextOther)))
+                    return Hide(input, open, openAll);
+                if (kept < 0)
+                    (kept, keptAll) = (open, openAll);
+                open = -1;
+                afterOrdinary = true;
+                previous = word;
+                continue;
+            }
+
+            if (text[i] == '[' && text[i..].StartsWith(Mark))
+            {
+                if (open >= 0)
+                    return Hide(input, open, openAll);
+                i += Mark.Length;
+                continue;
+            }
+
+            char c = text[i];
+            bool joinsWords = c is '-' or '/' or '_' && i > 0 && i + 1 < text.Length && char.IsLetterOrDigit(text[i - 1]) && char.IsLetterOrDigit(text[i + 1]);
+            if (!joinsWords && !char.IsWhiteSpace(c) && c is not (',' or '.' or ';' or '(' or ')' or '&'))
+            {
+                if (open >= 0)
+                    return Hide(input, open, openAll);
+                if (kept >= 0)
+                    return Hide(input, kept, keptAll);
+                // "Owner: ops, PSK = x": the first sign belongs to another clause. A quote or "=" always counts.
+                if (c is ':' or '-' or '/')
+                    signInClause = true;
+                else
+                    valueBefore = true;
+            }
+            else if (c == '(')
+                signInClause = true;
+            else if (c is ',' or '.' or ';' && (i + 1 == text.Length || char.IsWhiteSpace(text[i + 1])))
+                signInClause = false;
+            i++;
+        }
+        return open >= 0 && openAll ? Mark : input;
+    }
+
+    private static string Hide(string text, int from, bool all) => all ? Mark : string.Concat(text.AsSpan(0, from), " ", Mark);
+
+    /// <summary>Where the name of a secret ends inside <paramref name="word"/>, or -1. <paramref name="other"/>: a name that has other meanings too.</summary>
+    private static int SecretNameEnd(ReadOnlySpan<char> word, ReadOnlySpan<char> previous, out bool other)
+    {
+        other = false;
+        // "auth sha x" and "priv aes x" of an SNMPv3 user.
+        if (IsOneOf(previous, ["auth", "priv"]) && IsOneOf(word.TrimEnd("0123456789"), ["md", "sha", "aes", "des", "3des"]))
+            return word.Length;
+        int digits = word.Length - word.TrimEnd("0123456789").Length;
+        var name = word[..^digits];
+        if (IsOneOf(name, NoSecret) || (IsS(name, name.Length - 1) && IsOneOf(name[..^1], NoSecret)))
+            return -1;
+
+        int first = int.MaxValue, end = -1;
+        foreach (var stem in SecretAnywhere)
+        {
+            int at = word.IndexOf(stem, StringComparison.OrdinalIgnoreCase);
+            if (at >= 0 && at < first)
+                (first, end) = (at, at + stem.Length);
+        }
+        foreach (var stem in SecretAtStart)
+            if (end < 0 && word.StartsWith(stem, StringComparison.OrdinalIgnoreCase))
+                end = stem.Length;
+        if (end >= 0)
+            return IsS(word, end) && end + 1 == word.Length ? end + 1 : end;
+
+        foreach (var form in (ReadOnlySpan<int>)[name.Length, IsS(name, name.Length - 1) ? name.Length - 1 : 0])
+        {
+            var singular = name[..form];
+            foreach (var stem in SecretAtEnd)
+                if (singular.EndsWith(stem, StringComparison.OrdinalIgnoreCase))
+                {
+                    other = stem is not ("psk" or "phash");
+                    return name.Length;
+                }
+            if (IsOneOf(singular, SecretAlone))
+                return name.Length;
+        }
+        return -1;
+    }
+
+    private static bool IsS(ReadOnlySpan<char> word, int at) => at >= 0 && at < word.Length && word[at] is 's' or 'S';
+
+    /// <summary>Letters mixed with digits, or a number of more than three digits.</summary>
+    private static bool LooksLikeSecret(ReadOnlySpan<char> word, int minimumLength)
+    {
+        if (word.Length < minimumLength)
+            return false;
+        int digits = 0;
+        foreach (var c in word)
+            if (char.IsDigit(c))
+                digits++;
+        return digits > 0 && (digits < word.Length || (digits > 3 && minimumLength == 1));
+    }
+
+    private static bool IsOneOf(ReadOnlySpan<char> word, ReadOnlySpan<string> list)
+    {
+        foreach (var item in list)
+            if (word.Equals(item, StringComparison.OrdinalIgnoreCase))
+                return true;
+        return false;
+    }
+
+    // ---- Configuration text -----------------------------------------------------------------------------------
+
+    /// <summary>In a class of its own, so that the patterns are only built when configuration text needs them.</summary>
+    private static class Configuration
+    {
+        public static readonly (Regex Pattern, string Replacement)[] Rules =
+        [
+            // Cisco / general CLI secrets
+            (new(@"(?im)^(\s*enable\s+(?:secret|password)\s+(?:\d+\s+)?)\S+", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            (new(@"(?im)^(\s*username\s+\S+.*?\b(?:secret|password)\s+(?:\d+\s+)?)\S+", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            (new(@"(?im)^(\s*snmp-server\s+community\s+)\S+", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            (new(@"(?im)^(\s*snmp-server\s+user\s+\S+.*?\b(?:auth|priv)\s+\S+\s+)\S+", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            (new(@"(?im)(\b(?:crypto\s+isakmp\s+key|pre-shared-key)\s+)\S+", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            // FortiOS set <secret-key> <value> (supports ENC ... or quoted strings)
+            (new(@"(?im)^(\s*set\s+(?:passwd|password|secret|psksecret|auth-pwd|priv-pwd|bind-password|api-key|private-key|key)\s+(?:ENC\s+)?)(?:""[^""]*""|\S+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            // PAN-OS brace-style secret statements
+            (new(@"(?im)^(\s*(?:phash|password|bind-password|secret|psk|pre-shared-key|authpwd|privpwd|community)\s+)(?:""[^""]*""|'[^']*'|[^;\s]+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            // Generic key=value / password=value fragments in comments or evidence
+            (new(@"(?i)(\b(?:password|passwd|secret|psk|psksecret|api[_-]?key|token|community)\s*[:=]\s*)(?:""[^""]*""|'[^']*'|[^\s,;]+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            // Shared device-evidence rules (kept in line with the sibling backup tool's sharing redactor)
+            (new(@"-----BEGIN (?<kind>[^\r\n]*PRIVATE KEY)-----[\s\S]*?(?:-----END \k<kind>-----|$)", RegexOptions.IgnoreCase | RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "[REDACTED PRIVATE KEY]"),
+            (new(@"(?im)(\b(?:key-string|passphrase|wpa-psk|shared-secret|auth-password|priv-password)[ \t]+(?:(?:ascii|hex|encrypted|clear|ENC|aes|[0-9])[ \t]+)*)(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            (new(@"(?im)((?:\b(?:tacacs-server|radius-server)[^\r\n]*?\bkey[ \t]+|\bencryption-key[ \t]+)(?:[0-9][ \t]+)?)(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]"),
+            (new(@"(?im)(\b(?:auth[ \t]+(?:md5|sha(?:-?\d+)?)|priv[ \t]+(?:aes(?:[ \t]+\d+)?|des|3des))[ \t]+(?:[0-9][ \t]+)?)(?:""[^""\r\n]*""|'[^'\r\n]*'|\S+)", RegexOptions.Compiled, TimeSpan.FromSeconds(1)), "$1[REDACTED]")
+        ];
+    }
+
+    private static readonly string[] Hints = ["pass", "secret", "key", "community", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN"];
+
+    /// <summary>Hides the secrets in configuration lines. For free text use <see cref="RedactComment"/>.</summary>
     public static string Redact(string? input)
     {
         if (string.IsNullOrEmpty(input))
@@ -94,25 +224,17 @@ public static partial class SecretRedactor
         if (!Hints.Any(h => input.Contains(h, StringComparison.OrdinalIgnoreCase)))
             return input;
 
-        var output = RejoinQuotes(input);
-        foreach (var (pattern, replacement) in Rules)
-            output = pattern.Replace(output, replacement);
-        return RestOfLine.Pattern.Replace(output, rest =>
+        var output = input;
+        try
         {
-            var text = Alternative.Pattern.Replace(rest.Value, "$1" + Mark);
-            text = Pair.Pattern.Replace(text, "$1" + Mark);
-            return Leftover.Pattern.Replace(text, Mark);
-        });
-    }
-
-    /// <summary>The FortiOS import splits a comment at an escaped quote and joins the words with commas: <c>psk \"a b\" ok</c> arrives as
-    /// <c>psk \, a, b\", ok"</c>. Put the text back together, or the comma would be hidden and the secret shown.</summary>
-    private static string RejoinQuotes(string text)
-    {
-        int split = text.IndexOf("\\, ", StringComparison.Ordinal);
-        if (split < 0)
-            return text;
-        text = text[..split] + (split > 0 && char.IsLetter(text[split - 1]) ? " \"" : "\"") + text[(split + 3)..].Replace(", ", " ").Replace("\\\"", "\"");
-        return text.EndsWith('"') && text.Count(c => c == '"') % 2 == 1 ? text[..^1] : text;
+            foreach (var (pattern, replacement) in Configuration.Rules)
+                output = pattern.Replace(output, replacement);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // A text that could not be searched to the end may still hold a secret; it must neither be shown nor stop the review.
+            return Mark;
+        }
+        return output;
     }
 }

@@ -213,7 +213,7 @@ public static class PanosParser
                 ["Rule Usage Hit Count"] = observed ? hit.Count : "unknown",
                 ["Last Hit Date"] = observed ? hit.Last : "unknown",
                 ["NIST Documented"] = Get(data, "description").Length > 0 ? "Yes" : "No",
-                ["Description"] = SecretRedactor.Redact(Get(data, "description"))
+                ["Description"] = SecretRedactor.RedactComment(Get(data, "description"))
             }));
         }
         var nist = new Dictionary<string, object?>

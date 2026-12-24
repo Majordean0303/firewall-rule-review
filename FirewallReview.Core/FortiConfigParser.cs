@@ -202,7 +202,7 @@ public static class FortiConfigParser
                         ["Security Profiles"] = inspection,
                         ["Log"] = policy.Get("logtraffic") == "disable" ? "disabled" : policy.Get("logtraffic"),
                         ["Hit Count"] = "unknown",
-                        ["Description"] = SecretRedactor.Redact(policy.Get("comments", ""))
+                        ["Description"] = SecretRedactor.RedactComment(policy.Get("comments", ""))
                     }));
                 }
             if (node.Name == "system global" && node.Kind == "config")

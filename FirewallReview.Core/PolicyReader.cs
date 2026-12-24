@@ -38,6 +38,18 @@ public static class PolicyReader
         "Schedule", "VDOM", "VSYS", "Virtual System", "Device Group", "Hit Count", "Rule Usage Hit Count", "Last Hit Date"
     };
 
+    // Settings that the checks read or compare. Hiding the rest of the cell after a word like "password" would make two different
+    // user groups look equal and one rule look shadowed, so these cells are read as configuration, not as free text.
+    private static readonly HashSet<string> SettingColumns = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Source User", "User", "Source HIP", "Destination HIP", "Source Device", "Destination Device", "Target", "Rule Type", "Rulebase", "Scope",
+        "Source Address6", "Destination Address6", "Negate Source", "Negate Destination", "negate-source", "negate-destination", "Unsupported Constraints",
+        "Profile", "Security Profiles", "Options", "Log", "Log At Session Start", "Log At Session End", "NIST Documented", "Rule Usage Rule Usage"
+    };
+
+    /// <summary>Whether a rule field holds text someone wrote, such as a description or a column this app does not know.</summary>
+    public static bool IsFreeText(string column) => !KeyColumns.Contains(column) && !SettingColumns.Contains(column);
+
     private const string GuideHint = "Policy review › Evidence guide lists the supported captures and commands.";
 
     public static async Task<PolicyInput> ReadAsync(string path, FirewallVendor vendor = FirewallVendor.Auto, CancellationToken token = default)
@@ -320,7 +332,7 @@ public static class PolicyReader
                     continue;
                 }
                 // Secrets only appear in free text; redacting names and selectors would rewrite "Password reset portal".
-                map[headers[j]] = KeyColumns.Contains(headers[j]) ? value : SecretRedactor.Redact(value);
+                map[headers[j]] = KeyColumns.Contains(headers[j]) ? value : IsFreeText(headers[j]) ? SecretRedactor.RedactComment(value) : SecretRedactor.Redact(value);
             }
             foreach (var column in absent)
                 map[column] = "unknown";

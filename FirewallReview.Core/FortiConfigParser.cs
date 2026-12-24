@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.RegularExpressions;
 namespace FirewallReview.Core;
 
@@ -26,6 +27,23 @@ public static class FortiConfigParser
         }
         return open;
     }
+    /// <summary>
+    /// Whether an admin can sign in from any address; null when the file does not show it. The first trusted host decides: with 0.0.0.0/0 there the
+    /// admin is open whatever the others say, and 0.0.0.0/0 in a later one opens nothing. It is 0.0.0.0/0 by default.
+    /// Source: Fortinet, "Configuring Administrator access to a FortiGate using Trusted Hosts", examples 2 and 3 (community.fortinet.com, ta-p/190592).
+    /// </summary>
+    private static bool? FromAnywhere(Node admin)
+    {
+        var first = admin.Get("trusthost1", "0.0.0.0, 0.0.0.0").Split(", ");
+        if (first.Length == 1)
+            first = first[0].Split('/');
+        if (first.Length != 2 || !IPAddress.TryParse(first[0], out _))
+            return null;
+        if (first[1] is "0.0.0.0" or "0")
+            return true;
+        return first[1].Contains('.') ? IPAddress.TryParse(first[1], out _) ? false : null : int.TryParse(first[1], out var bits) && bits is > 0 and <= 32 ? false : null;
+    }
+
     public static PolicyInput Parse(string raw, CancellationToken token = default)
     {
         var root = new Node("root", "root");
@@ -236,8 +254,13 @@ public static class FortiConfigParser
                 var admins = node.Children.Where(c => c.Kind == "edit").ToList();
                 if (admins.Count > 0)
                 {
-                    var unrestricted = admins.Where(a => !a.Values.Keys.Any(k => k.StartsWith("trusthost", StringComparison.OrdinalIgnoreCase)) || a.Values.Any(kv => kv.Key.StartsWith("trusthost", StringComparison.OrdinalIgnoreCase) && kv.Value.Contains("0.0.0.0 0.0.0.0"))).Select(a => a.Name).ToList();
-                    Record("mgmt_acls", new(unrestricted.Count == 0 ? "Pass" : "Fail", unrestricted.Count == 0 ? $"Trusted hosts enforced ({admins.Count} admins)" : $"Unrestricted admin(s): {string.Join(", ", unrestricted)}", "Management Interface & Admin Trusthost ACLs"), vdom);
+                    var hosts = admins.ToLookup(FromAnywhere, a => a.Name);
+                    var unrestricted = hosts[true].ToList();
+                    var unclear = hosts[null].ToList();
+                    Record("mgmt_acls", new(unrestricted.Count > 0 ? "Fail" : unclear.Count > 0 ? "Unknown" : "Pass",
+                        unrestricted.Count > 0 ? $"Unrestricted admin(s): {string.Join(", ", unrestricted)}"
+                            : unclear.Count > 0 ? $"Trusted hosts not readable for admin(s): {string.Join(", ", unclear)}"
+                            : $"Trusted hosts enforced ({admins.Count} admins)", "Management Interface & Admin Trusthost ACLs"), vdom);
                 }
             }
             if (node.Name == "system interface" && node.Kind == "config")

@@ -1,23 +1,31 @@
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 namespace FirewallReview.Core;
 
 public static class FortiConfigParser
 {
+    // Text the user typed. A cut line still shows most of it, so it is kept; every other cut or missing value is unknown.
+    private static bool IsFreeText(string key) => key is "name" or "comments";
+
     private sealed class Node(string kind, string name)
     {
         public string Kind { get; } = kind;
         public string Name { get; } = name;
         public Dictionary<string, string> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Settings the file names but whose value cannot be read (a cut line). They read as "unknown", never as a default.</summary>
+        public HashSet<string> Unreadable { get; } = new(StringComparer.OrdinalIgnoreCase);
         /// <summary>Settings the file shows as empty ('' in a full capture). They read as not set.</summary>
         public HashSet<string> Empty { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<Node> Children { get; } = [];
+        public bool Has(string key) => Unreadable.Contains(key) || Values.ContainsKey(key);
+        public string Get(string key, string fallback = "unknown") => Unreadable.Contains(key) ? "unknown" : Values.GetValueOrDefault(key, fallback);
         public void Forget(string key)
         {
             Values.Remove(key);
+            Unreadable.Remove(key);
             Empty.Remove(key);
         }
-        public string Get(string key, string fallback = "unknown") => Values.GetValueOrDefault(key, fallback);
     }
     /// <summary>The members of a setting, joined with commas. A full capture prints an empty value as '', which is no member.</summary>
     private static string Value(string text)
@@ -53,20 +61,66 @@ public static class FortiConfigParser
         return string.Join(", ", members);
     }
 
+    /// <summary>Position of the first quote that opens or closes a value. FortiOS writes \" for a quote inside a value and \\ for a backslash,
+    /// so a quote after an even run of backslashes (as in "share \\srv\\") still counts.</summary>
+    private static int QuoteAt(string text, int start = 0)
+    {
+        int backslashes = 0;
+        for (int i = start; i < text.Length; i++)
+        {
+            if (text[i] == '"' && backslashes % 2 == 0)
+                return i;
+            backslashes = text[i] == '\\' ? backslashes + 1 : 0;
+        }
+        return -1;
+    }
+
     private static bool HasOpenQuote(string text)
     {
         bool open = false;
-        int backslashes = 0;
-        foreach (var ch in text)
-        {
-            // FortiOS writes \" for a quote inside a value and \\ for a backslash, so a quote preceded by an
-            // even run of backslashes (as in "share \\srv\\") still closes the value.
-            if (ch == '"' && backslashes % 2 == 0)
-                open = !open;
-            backslashes = ch == '\\' ? backslashes + 1 : 0;
-        }
+        for (int at = QuoteAt(text); at >= 0; at = QuoteAt(text, at + 1))
+            open = !open;
         return open;
     }
+
+    // "set srcaddr " before a quote: that quote opens a value, it does not close one.
+    private static readonly Regex SettingStart = new(@"^\s*set\s+[\w-]+\s+$", RegexOptions.CultureInvariant);
+    private static readonly Regex PolicySetting = new(@"^set (?:status|action|srcintf|dstintf|srcaddr6?|dstaddr6?|service|schedule|logtraffic|utm-status|users|groups|uuid|nat) \S", RegexOptions.CultureInvariant);
+    /// <summary>
+    /// Reads a quoted value that goes on after its first line (a banner, certificate, script or comment). Returns null when the quote was never
+    /// closed: the next quote then belongs to another setting. No line up to that next quote holds one, so every line is read at most twice.
+    /// </summary>
+    internal static string? ReadQuotedLines(IReadOnlyList<string> lines, int start, string key, bool inPolicy, CancellationToken token, out int last, out bool holdsPolicies)
+    {
+        last = start;
+        holdsPolicies = lines[start].EndsWith("\"config firewall policy", StringComparison.Ordinal);
+        bool afterNext = false, entries = false;
+        var text = new StringBuilder(lines[start].Trim());
+        for (int i = start + 1; i < lines.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            var line = lines[i];
+            int quote = QuoteAt(line);
+            var content = (quote < 0 ? line : line[..quote]).Trim();
+            holdsPolicies |= content == "config firewall policy";
+            entries |= afterNext && content.StartsWith("edit ", StringComparison.Ordinal);
+            afterNext = content == "next";
+            // Only scripts and message texts can hold configuration lines; anywhere else they show that the closing quote is missing.
+            if ((entries && key is not ("script" or "buffer")) || (inPolicy && PolicySetting.IsMatch(line.AsSpan().Trim())))
+                return null;
+            text.Append('\n').Append(line);
+            if (quote < 0)
+                continue;
+            var rest = line[(quote + 1)..];
+            if (SettingStart.IsMatch(line[..quote]) || (rest.Trim().Length > 0 && (!char.IsWhiteSpace(rest[0]) || HasOpenQuote(rest))))
+                return null;
+            last = i;
+            return text.ToString();
+        }
+        return null;
+    }
+
+    private static string Some(IReadOnlyCollection<int> numbers) => string.Join(", ", numbers.Take(8)) + (numbers.Count > 8 ? $", … ({numbers.Count} in all)" : "");
     private static readonly string[] InspectionKeys = ["av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-group"];
     private static readonly string[] OtherProfileKeys = ["dnsfilter-profile", "emailfilter-profile", "spamfilter-profile", "dlp-profile", "dlp-sensor", "file-filter-profile",
         "waf-profile", "virtual-patch-profile", "videofilter-profile", "casb-profile", "ssh-filter-profile", "voip-profile", "icap-profile", "sctp-filter-profile", "diameter-filter-profile"];
@@ -80,7 +134,7 @@ public static class FortiConfigParser
         if (InspectionKeys.Any(policy.Values.ContainsKey))
             return string.Join(", ", new[] { "av-profile", "webfilter-profile", "ips-sensor", "application-list", "ssl-ssh-profile", "profile-group" }
                 .Where(policy.Values.ContainsKey).Select(k => policy.Get(k)));
-        if (InspectionKeys.Concat(OtherProfileKeys).Any(policy.Values.ContainsKey))
+        if (InspectionKeys.Concat(OtherProfileKeys).Any(policy.Has))
             return "unknown";
         // Only a full capture prints empty settings, and it prints all of them.
         return InspectionKeys.Any(policy.Empty.Contains) ? "none" : "unknown";
@@ -114,6 +168,8 @@ public static class FortiConfigParser
         var dropped = new List<string>();
         int strayClosers = 0;
         var unclosedQuotes = new List<int>();
+        var textsWithPolicies = new List<int>();
+        static bool IsPolicyTable(Node node) => node.Kind == "config" && node.Name == "firewall policy";
         // A policy that loses its "next" (cut-off capture, hand edits) may be missing settings such as
         // "set status disable", so it is left out instead of being reviewed with guessed values.
         void DropIfPolicy(Node node, Node parent)
@@ -157,28 +213,39 @@ public static class FortiConfigParser
             }
             else if (line.StartsWith("set "))
             {
-                // Banners, certificates and comments can hold a quoted value across several lines.
+                var node = stack.Peek();
+                var key = line[4..].TrimStart().Split(' ', 2)[0];
                 var text = line;
-                var start = i;
-                while (HasOpenQuote(text) && i + 1 < lines.Length)
-                    text += "\n" + lines[++i].TrimEnd('\r');
-                // A quote still open at the end of the file was never closed: it would swallow every policy after it.
-                // Keep only its own line and go on parsing from the next one.
-                if (HasOpenQuote(text))
+                var cut = false;
+                // Banners, certificates and comments can hold a quoted value across several lines.
+                if (HasOpenQuote(line))
                 {
-                    unclosedQuotes.Add(start + 1);
-                    i = start;
-                    text = line + "\"";
-                }
-                var parts = text[4..].Split(' ', 2);
-                if (parts.Length == 2)
-                {
-                    stack.Peek().Forget(parts[0]);
-                    if (Value(parts[1]) is { Length: > 0 } value)
-                        stack.Peek().Values[parts[0]] = value;
+                    var inPolicy = node.Kind == "edit" && IsPolicyTable(stack.ElementAt(1));
+                    if (ReadQuotedLines(lines, i, key, inPolicy, token, out var last, out var holdsPolicies) is { } whole)
+                    {
+                        text = whole;
+                        if (holdsPolicies)
+                            textsWithPolicies.Add(i + 1);
+                        i = last;
+                    }
                     else
-                        stack.Peek().Empty.Add(parts[0]);
+                    {
+                        // Keep only its own line and go on from the next one, or it would swallow the settings and policies after it.
+                        unclosedQuotes.Add(i + 1);
+                        text = line + "\"";
+                        cut = true;
+                    }
                 }
+                var parts = text[4..].TrimStart().Split(' ', 2);
+                node.Forget(key);
+                if (parts.Length < 2)
+                    continue;
+                if (cut && !IsFreeText(key))
+                    node.Unreadable.Add(key);
+                else if (Value(parts[1]) is { Length: > 0 } value)
+                    node.Values[key] = value;
+                else
+                    node.Empty.Add(key);
             }
             else if (line.StartsWith("unset "))
                 stack.Peek().Forget(line[6..].Trim());
@@ -194,7 +261,9 @@ public static class FortiConfigParser
             }
         }
         if (unclosedQuotes.Count > 0)
-            warnings.Add($"Line(s) {string.Join(", ", unclosedQuotes.Take(8))} open a quoted value that is never closed; only that line was read for it. Check those settings in the original capture.");
+            warnings.Add($"Line(s) {Some(unclosedQuotes)} open a quoted value that is never closed; only that line was read for it. Names and comments keep the text of that line, other settings count as unknown. Check those settings in the original capture.");
+        if (textsWithPolicies.Count > 0)
+            warnings.Add($"The text that starts on line(s) {Some(textsWithPolicies)} holds firewall policy commands (for example a script). It was read as text; the policies in it are not reviewed.");
         if (strayClosers > 0)
             warnings.Add($"{strayClosers} 'next' or 'end' line(s) did not match an open section. Check that the capture was not edited by hand or mixed with other output.");
         if (dropped.Count > 0)
@@ -255,16 +324,18 @@ public static class FortiConfigParser
                     if (rules.Count >= 100000)
                         throw new InvalidDataException("Policy export exceeds 100,000 rules.");
                     var inspection = Inspection(policy);
-                    if (inspection == "unknown" && OtherProfileKeys.Any(policy.Values.ContainsKey))
+                    if (inspection == "unknown" && OtherProfileKeys.Any(policy.Has))
                     {
                         otherProfiles.Add(policy.Name);
-                        otherProfileKeys.UnionWith(OtherProfileKeys.Where(policy.Values.ContainsKey));
+                        otherProfileKeys.UnionWith(OtherProfileKeys.Where(policy.Has));
                     }
                     // FortiOS 7 keeps IPv6 addresses (srcaddr6/dstaddr6) and user groups apart from srcaddr/users. Both widen what the
                     // policy matches, so the broad-access checks read the combined members; the IPv6 fields also stay separate so a
                     // shadow check never treats an IPv4-only rule as covering IPv6 traffic.
                     string Combined(params string[] keys)
                     {
+                        if (keys.Any(policy.Unreadable.Contains))
+                            return "unknown";
                         var members = keys.Where(policy.Values.ContainsKey)
                             .SelectMany(k => policy.Get(k).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -283,7 +354,7 @@ public static class FortiConfigParser
                         ["Destination"] = Combined("dstaddr", "dstaddr6"),
                         ["Source Address6"] = policy.Get("srcaddr6", ""),
                         ["Destination Address6"] = policy.Get("dstaddr6", ""),
-                        ["Source User"] = policy.Values.ContainsKey("users") || policy.Values.ContainsKey("groups") ? Combined("users", "groups") : "any",
+                        ["Source User"] = policy.Has("users") || policy.Has("groups") ? Combined("users", "groups") : "any",
                         ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate" }.Any(k => policy.Get(k) == "enable") ? "yes" : "no",
                         ["Service"] = policy.Get("service"),
                         ["Schedule"] = policy.Get("schedule"),

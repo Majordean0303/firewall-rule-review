@@ -44,6 +44,14 @@ public class FortiLostRuleTests
         Assert.True(import.IsCompleted, "the import went on after Cancel");
     }
 
+    [Fact]
+    public void Cancel_works_inside_the_search_for_a_closing_quote()
+    {
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        Assert.Throws<OperationCanceledException>(() => FortiConfigParser.ReadQuotedLines(["set comments \"cut", "next"], 0, "comments", true, cancel.Token, out _, out _));
+    }
+
     // ---- X28
 
     [Fact]

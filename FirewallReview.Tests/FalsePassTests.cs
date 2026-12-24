@@ -429,4 +429,96 @@ public class FalsePassTests
         AssertService(ReviewForti(Forti(1, ("Service", service))), admin, database, cleartext);
         AssertService(ReviewPalo(Palo(1, ("Service", service))), admin, database, cleartext);
     }
+
+    // ---- A service for every TCP or UDP port is a broad service --------------------------------
+
+    /// <summary>ALT-NET-004, ALT-THR-003 and control NET-02.</summary>
+    private static void AssertBroad(ReviewResult report, string netService, string application, string control) =>
+        Assert.Equal([netService, application, control], [Alert(report, "ALT-NET-004").Status, Alert(report, "ALT-THR-003").Status, Control(report, "NET-02")]);
+
+    [Theory]
+    [InlineData("tcp/1-65535")]
+    [InlineData("tcp/0-65535")]
+    [InlineData("TCP-1-65535")]
+    [InlineData("udp/1-65535")]
+    [InlineData("1-65535")]
+    [InlineData("ALL_TCP")]
+    [InlineData("ALL_UDP")]
+    [InlineData("HTTPS, ALL_TCP")]
+    [InlineData("tcp/443, udp/1-65535")]
+    public void A_service_for_every_port_of_a_protocol_is_a_broad_service(string service)
+    {
+        foreach (var (report, any) in new[]
+        {
+            (ReviewForti(Forti(1, ("Service", service))), ReviewForti(Forti(1, ("Service", "ALL")))),
+            (ReviewPalo(Palo(1, ("Service", service))), ReviewPalo(Palo(1, ("Service", "any"))))
+        })
+        {
+            AssertBroad(report, "Triggered", "Triggered", "Finding");
+            Assert.Equal("Pass", Alert(report, "ALT-NET-001").Status);
+            Assert.Contains(report.RuleFindings[1], f => f.StartsWith("[HIGH] Unrestricted Service"));
+            Assert.DoesNotContain(report.RuleFindings[1], f => f.Contains("Service Exposure Not Determined"));
+            AssertSameAsAny(report, any);
+        }
+    }
+
+    [Theory]
+    [InlineData("tcp/1-65535")]
+    [InlineData("ALL_UDP")]
+    public void Any_source_and_destination_with_every_port_is_an_any_any_any_rule(string service)
+    {
+        foreach (var (report, any) in new[]
+        {
+            (ReviewForti(Forti(1, ("Source", "all"), ("Destination", "all"), ("Service", service))), ReviewForti(Forti(1, ("Source", "all"), ("Destination", "all"), ("Service", "ALL")))),
+            (ReviewPalo(Palo(1, ("Source Address", "any"), ("Destination Address", "any"), ("Service", service))), ReviewPalo(Palo(1, ("Source Address", "any"), ("Destination Address", "any"), ("Service", "any"))))
+        })
+        {
+            Assert.Equal("Triggered", Alert(report, "ALT-NET-001").Status);
+            Assert.Contains(report.RuleFindings[1], f => f.StartsWith("[CRITICAL] Quad-Any"));
+            AssertSameAsAny(report, any);
+        }
+    }
+
+    /// <summary>Tables, risk, metrics and score of a rule for every port equal those of the same rule with service any.</summary>
+    private static void AssertSameAsAny(ReviewResult report, ReviewResult any)
+    {
+        Assert.Equal(any.Tables.ToDictionary(t => t.Key, t => t.Value.Count), report.Tables.ToDictionary(t => t.Key, t => t.Value.Count));
+        Assert.Equal(any.Metrics, report.Metrics);
+        Assert.Equal(1, report.Metrics["service_any"]);
+        Assert.Equal("High", report.Risk[1]);
+        Assert.Equal(any.Scorecard, report.Scorecard);
+    }
+
+    [Theory]
+    [InlineData("tcp/1-65534")]
+    [InlineData("tcp/1024-65535")]
+    // Every source port, but only one destination port.
+    [InlineData("tcp/443:1-65535")]
+    [InlineData("sctp/1-65535")]
+    [InlineData("ALL_ICMP")]
+    public void A_service_for_fewer_ports_is_no_broad_service(string service)
+    {
+        var report = ReviewForti(Forti(1, ("Service", service)));
+        AssertBroad(report, "Pass", "Pass", "No finding");
+        Assert.Equal(0, report.Metrics["service_any"]);
+        Assert.Equal("Pass", Alert(ReviewPalo(Palo(1, ("Service", service))), "ALT-NET-004").Status);
+    }
+
+    [Fact]
+    public void Palo_Alto_application_and_category_limit_a_service_for_every_port()
+    {
+        (string, string) every = ("Service", "tcp/1-65535");
+        AssertBroad(ReviewPalo(Palo(1, every, ("Application", "ssl"))), "Pass", "Pass", "No finding");
+        // As for service any: a URL category narrows ALT-NET-004 but not control NET-02.
+        AssertBroad(ReviewPalo(Palo(1, every, ("URL Category", "business"))), "Pass", "Triggered", "Finding");
+        AssertBroad(ReviewPalo(Palo(1, every, ("Application", "unknown"))), "Needs evidence", "Needs evidence", "Needs evidence");
+        Assert.Equal("Needs evidence", Alert(ReviewPalo(Palo(1, every, ("URL Category", "unknown"))), "ALT-NET-004").Status);
+        Assert.Equal("Needs evidence", Alert(ReviewPalo(Palo(1, every, ("Application", "unknown"), ("Source Address", "any"), ("Destination Address", "any"))), "ALT-NET-001").Status);
+    }
+
+    [Theory]
+    [InlineData("Action", "deny")]
+    [InlineData("Status", "disable")]
+    public void A_rule_that_permits_nothing_is_not_reported_for_every_port(string field, string value) =>
+        AssertBroad(ReviewForti(Forti(1), Forti(2, ("Service", "tcp/1-65535"), (field, value))), "Pass", "Pass", "No finding");
 }

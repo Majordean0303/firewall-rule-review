@@ -60,7 +60,8 @@ public class FortiLostRuleTests
         var cut = "        set comments \"cut\n        set status disable\n";
         var input = FortiConfigParser.Parse(Table(Policy(4), Policy(5, cut), Policy(6), Policy(7), Policy(8), Policy(9, cut), Policy(10)));
         Assert.Equal(["4", "5", "6", "7", "8", "9", "10"], Ids(input));
-        Assert.Equal(["enable", "disable", "enable", "enable", "enable", "disable", "enable"], input.Rules.Select(r => r.Get("Status")));
+        // The lost quote can have stood after "cut" or after "set status disable", so the status is no fact.
+        Assert.Equal(["enable", "unknown", "enable", "enable", "enable", "unknown", "enable"], input.Rules.Select(r => r.Get("Status")));
         Assert.Equal("cut", input.Rules[1].Get("Description"));
         Assert.Contains(input.ImportWarnings, w => w.Contains("Line(s) 23, 69") && w.Contains("never closed"));
     }
@@ -70,7 +71,8 @@ public class FortiLostRuleTests
     {
         var input = FortiConfigParser.Parse("config firewall policy\nedit 1\nset comments \"cut\nset status disable\nnext\nedit 2\nset action accept\nnext\nedit 3\nset comments lost its first quote\"\nset action accept\nnext\nend\n");
         Assert.Equal(["1", "2", "3"], Ids(input));
-        Assert.Equal("disable", input.Rules[0].Get("Status"));
+        // Without any damage this file is one policy with a long comment, so "disable" is no fact.
+        Assert.Equal("unknown", input.Rules[0].Get("Status"));
         Assert.Contains(input.ImportWarnings, w => w.Contains("Line(s) 3, 10 ") && w.Contains("never closed"));
     }
 
@@ -80,7 +82,7 @@ public class FortiLostRuleTests
         var input = FortiConfigParser.Parse(Table(Policy(1, "        set comments \"cut\n        set status disable\n"), Policy(2)).Replace("set name \"rule-2\"", "set comments \"\nsecond line\"")
             .Replace("set srcintf \"lan\"", "set srcintf lan"));
         Assert.Equal(["1", "2"], Ids(input));
-        Assert.Equal("disable", input.Rules[0].Get("Status"));
+        Assert.Equal("unknown", input.Rules[0].Get("Status"));
     }
 
     [Fact]

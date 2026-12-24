@@ -100,7 +100,12 @@ public static class FortiConfigParser
     private const string Pager = "--More--";
     // "set srcaddr " before a quote: that quote opens a value, it does not close one.
     private static readonly Regex SettingStart = new(@"^\s*set\s+[\w-]+\s+$", RegexOptions.CultureInvariant);
-    private static readonly Regex PolicySetting = new(@"^set (?:status|action|srcintf|dstintf|srcaddr6?|dstaddr6?|service|schedule|logtraffic|utm-status|users|groups|uuid|nat) \S", RegexOptions.CultureInvariant);
+    // A line the parser would read as configuration; blank lines and "#" lines say nothing.
+    private static readonly Regex ConfigLine = new(@"^(?:(?:config|edit|set|unset) |(?:next|end)$|#|$)", RegexOptions.CultureInvariant);
+    // Settings that FortiOS prints with quotes, so a quote on such a line can be one of a damaged pair.
+    private static readonly Regex QuotedSetting = new(@"^set (?:name|comments?|srcintf|dstintf|srcaddr6?|dstaddr6?|service|schedule|users|groups|fsso-groups|[\w-]+-profile|ips-sensor|application-list|profile-group) \S", RegexOptions.CultureInvariant);
+    // Longest comment FortiOS accepts: a line further away than this is no text of a cut comment.
+    private const int LongestComment = 1023;
     // "FGT (A) # show firewall policy": host name, VDOM or section, command.
     private static readonly Regex Prompt = new(@"^[\w.-]+ (?:\(([^()]+)\) )?[#$](?: *$| +(\S.*)$)", RegexOptions.CultureInvariant);
     private static readonly Regex Command = new(@"^(?:show|get|config|diagnose|execute|edit|next|end|exit|abort)\b", RegexOptions.CultureInvariant);
@@ -147,27 +152,43 @@ public static class FortiConfigParser
     }
 
     /// <summary>
-    /// Reads a quoted value that goes on after its first line (a banner, certificate, script or comment). Returns null when the quote was never
-    /// closed: the next quote then belongs to another setting. No line up to that next quote holds one, so every line is read at most twice.
+    /// Reads a quoted value that goes on after its first line (a banner, certificate, script or comment). A closed quote is one value, whatever
+    /// its lines look like. Returns null when the quote was never closed (the next quote belongs to another setting) or when that is just as
+    /// possible; <paramref name="last"/> is then the last line that may still be text of the value, or <paramref name="start"/>.
+    /// No line up to the next quote holds one, so every line is read at most twice.
     /// </summary>
-    internal static string? ReadQuotedLines(IReadOnlyList<string> lines, int start, string key, bool inPolicy, CancellationToken token, out int last, out bool holdsPolicies)
+    /// <param name="isSet">Whether the entry already has a setting. FortiOS prints each one once, so a second one is text.</param>
+    internal static string? ReadQuotedLines(IReadOnlyList<string> lines, int start, string key, bool inPolicy, CancellationToken token, out int last, out bool holdsPolicies, Func<string, bool>? isSet = null)
     {
         last = start;
         holdsPolicies = lines[start].EndsWith("\"config firewall policy", StringComparison.Ordinal);
-        bool afterNext = false, entries = false;
+        bool afterNext = false, entries = false, onlyConfig = true, sameEntry = true, near = true;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { key };
         var text = new StringBuilder(lines[start].Trim());
         for (int i = start + 1; i < lines.Count; i++)
         {
             token.ThrowIfCancellationRequested();
             var line = lines[i];
+            var trimmed = line.Trim();
             int quote = QuoteAt(line);
             var content = (quote < 0 ? line : line[..quote]).Trim();
             holdsPolicies |= content == "config firewall policy";
             entries |= afterNext && content.StartsWith("edit ", StringComparison.Ordinal);
             afterNext = content == "next";
-            // Only scripts and message texts can hold configuration lines; anywhere else they show that the closing quote is missing.
-            if ((entries && key is not ("script" or "buffer")) || (inPolicy && PolicySetting.IsMatch(line.AsSpan().Trim())))
-                return null;
+            sameEntry &= !afterNext && content != "end" && !content.StartsWith("edit ", StringComparison.Ordinal) && !content.StartsWith("config ", StringComparison.Ordinal);
+            near = near && text.Length <= LongestComment && !IsPrompt(trimmed);
+            // Inside a value FortiOS writes a quote as \", so such a line without a real quote before it is text.
+            bool isText = !ConfigLine.IsMatch(trimmed) || content.Contains("\\\"", StringComparison.Ordinal);
+            if (sameEntry && content.StartsWith("set ", StringComparison.Ordinal))
+            {
+                var name = content[4..].TrimStart().Split(' ', 2)[0];
+                isText |= !seen.Add(name) || isSet?.Invoke(name) == true;
+            }
+            onlyConfig &= !isText;
+            // The lost quote of a comment can also have stood after any setting that follows in the same entry.
+            bool afterComment = inPolicy && key == "comments" && sameEntry && quote < 0 && content.Length > 0;
+            if (near && (isText || afterComment))
+                last = i;
             text.Append('\n').Append(line);
             if (quote < 0)
                 continue;
@@ -175,10 +196,18 @@ public static class FortiConfigParser
             if (SettingStart.IsMatch(line[..quote]) || (rest.Trim().Length > 0 && (!char.IsWhiteSpace(rest[0]) || HasOpenQuote(rest))))
                 return null;
             last = i;
+            // Every line is a setting and the last one can have lost its own first quote: two damaged lines look the same as one text.
+            // Only scripts and message texts are expected to hold configuration lines.
+            if (onlyConfig && (inPolicy || entries) && key is not ("script" or "buffer") && QuotedSetting.IsMatch(trimmed))
+                return null;
+            holdsPolicies |= inPolicy && entries;
             return text.ToString();
         }
         return null;
     }
+
+    /// <summary>Whether a line inside a section is a command prompt, which ends the output of the command before it.</summary>
+    private static bool IsPrompt(string line) => Prompt.Match(line) is { Success: true } prompt && (prompt.Groups[2].Length == 0 || Command.IsMatch(prompt.Groups[2].Value));
 
     private static string Some(IReadOnlyCollection<int> numbers) => string.Join(", ", numbers.Take(8)) + (numbers.Count > 8 ? $", … ({numbers.Count} in all)" : "");
     private static string Some(IReadOnlyCollection<string> names) => string.Join(", ", names.Take(8)) + (names.Count > 8 ? ", …" : "");
@@ -199,6 +228,10 @@ public static class FortiConfigParser
     }
 
     private static readonly string[] UserKeys = ["users", "groups", "fsso-groups"];
+    // Conditions the shadow check cannot compare, and the settings beside the plain selectors that decide what a policy covers.
+    private static readonly string[] Constraints = ["internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate"];
+    private static readonly string[] Reputations = ["reputation-minimum", "reputation-minimum6"];
+    private static readonly string[] MatchKeys = ["action", "schedule", "srcaddr6", "dstaddr6", "srcaddr-negate", "dstaddr-negate", "srcaddr6-negate", "dstaddr6-negate"];
     private static readonly string[] InspectionKeys = ["av-profile", "webfilter-profile", "ips-sensor", "application-list", "profile-group"];
     private static readonly string[] OtherProfileKeys = ["dnsfilter-profile", "emailfilter-profile", "spamfilter-profile", "dlp-profile", "dlp-sensor", "file-filter-profile",
         "waf-profile", "virtual-patch-profile", "videofilter-profile", "casb-profile", "ssh-filter-profile", "voip-profile", "icap-profile", "sctp-filter-profile", "diameter-filter-profile"];
@@ -244,6 +277,9 @@ public static class FortiConfigParser
         var dropped = new List<string>();
         int strayClosers = 0;
         var unclosedQuotes = new List<int>();
+        // Up to this line, settings may be text of a quoted value that was cut: they are no facts.
+        int doubtful = -1;
+        var doubts = new List<string>();
         var unread = new List<int>();
         var lostEntries = new List<int>();
         var outside = new List<int>();
@@ -308,7 +344,7 @@ public static class FortiConfigParser
                 }
                 if (kind == "edit" && stack.Count == 1)
                     outside.Add(numbers[i]);
-                var node = new Node(kind, name.Trim('"')) { Vdom = stack.Count == 1 ? session : null };
+                var node = new Node(kind, name.Trim('"')) { Vdom = stack.Count == 1 ? session : null, Incomplete = i <= doubtful };
                 stack.Peek().Children.Add(node);
                 stack.Push(node);
             }
@@ -316,6 +352,9 @@ public static class FortiConfigParser
             {
                 var expected = line == "next" ? "edit" : "config";
                 bool lost = stack.Peek().LostEntry;
+                // When this line is text, settings further down belong to this entry as well.
+                if (i <= doubtful)
+                    stack.Peek().Incomplete = true;
                 EndLostEntry(numbers[i]);
                 if (lost && line == "next")
                     continue;
@@ -342,13 +381,20 @@ public static class FortiConfigParser
                     continue;
                 }
                 var key = line[4..].TrimStart().Split(' ', 2)[0];
+                if (i <= doubtful && !HasOpenQuote(line))
+                {
+                    // A setting the entry already has was read before the quote and stays; the second one is text.
+                    if (!node.Has(key) && !node.Empty.Contains(key))
+                        node.Unreadable.Add(key);
+                    continue;
+                }
                 var text = line;
                 var cut = false;
                 // Banners, certificates and comments can hold a quoted value across several lines.
                 if (HasOpenQuote(line))
                 {
                     var inPolicy = node.Kind == "edit" && IsPolicyTable(stack.ElementAt(1));
-                    if (ReadQuotedLines(lines, i, key, inPolicy, token, out var last, out var holdsPolicies) is { } whole)
+                    if (ReadQuotedLines(lines, i, key, inPolicy, token, out var last, out var holdsPolicies, k => node.Has(k) || node.Empty.Contains(k)) is { } whole)
                     {
                         text = whole;
                         if (holdsPolicies)
@@ -361,6 +407,11 @@ public static class FortiConfigParser
                         unclosedQuotes.Add(numbers[i]);
                         text = line + "\"";
                         cut = true;
+                        if (last > i)
+                        {
+                            doubtful = Math.Max(doubtful, last);
+                            doubts.Add($"{numbers[i]}–{numbers[last]}");
+                        }
                     }
                 }
                 var parts = text[4..].TrimStart().Split(' ', 2);
@@ -375,7 +426,13 @@ public static class FortiConfigParser
                     node.Empty.Add(key);
             }
             else if (line.StartsWith("unset ", StringComparison.Ordinal))
-                stack.Peek().Forget(line[6..].Trim());
+            {
+                var node = stack.Peek();
+                var key = line[6..].Trim();
+                node.Forget(key);
+                if (i <= doubtful)
+                    node.Unreadable.Add(key);
+            }
             else if (Prompt.Match(line) is { Success: true } prompt && (stack.Count == 1 || prompt.Groups[2].Length == 0 || Command.IsMatch(prompt.Groups[2].Value)))
             {
                 if (stack.Count > 1)
@@ -412,7 +469,9 @@ public static class FortiConfigParser
                 CloseUnfinished();
         }
         if (unclosedQuotes.Count > 0)
-            warnings.Add($"Line(s) {Some(unclosedQuotes)} open a quoted value that is never closed; only that line was read for it. Names and comments keep the text of that line, other settings count as unknown. Check those settings in the original capture.");
+            warnings.Add($"Line(s) {Some(unclosedQuotes)} open a quoted value that is never closed, or whose end is not certain; only that line was read for it. Names and comments keep the text of that line, other settings count as unknown. Check those settings in the original capture.");
+        if (doubts.Count > 0)
+            warnings.Add($"Because of such a quote, line(s) {Some(doubts)} can be settings or the text of a comment. Settings there count as unknown, and a policy that starts there is listed although it may be part of the text. Check those lines on the firewall.");
         if (textsWithPolicies.Count > 0)
             warnings.Add($"The text that starts on line(s) {Some(textsWithPolicies)} holds firewall policy commands (for example a script). It was read as text; the policies in it are not reviewed.");
         if (unread.Count > 0)
@@ -556,11 +615,11 @@ public static class FortiConfigParser
                 ["Source Address6"] = policy.Get("srcaddr6", ""),
                 ["Destination Address6"] = policy.Get("dstaddr6", ""),
                 ["Source User"] = UserKeys.Any(policy.Has) ? Combined(UserKeys) : policy.OrDefault("users", "any"),
-                ["Unsupported Constraints"] = new[] { "internet-service", "internet-service-src", "internet-service6", "internet-service6-src", "service-negate" }.Any(k => policy.Get(k, "disable") is "enable" or "unknown")
+                ["Unsupported Constraints"] = Constraints.Any(k => policy.Get(k, "disable") == "enable")
                     // The default 0 sets no condition.
-                    || new[] { "reputation-minimum", "reputation-minimum6" }.Any(k => policy.Get(k, "0") != "0")
-                    // A line that could not be read may hold a condition.
-                    || policy.Incomplete ? "yes" : "no",
+                    || Reputations.Any(k => policy.Get(k, "0") is not ("0" or "unknown")) ? "yes"
+                    // A line that could not be read may hold a condition, and a condition that was cut decides what the policy covers.
+                    : policy.Incomplete || Constraints.Concat(Reputations).Concat(UserKeys).Concat(MatchKeys).Any(policy.Unreadable.Contains) ? "unknown" : "no",
                 ["Service"] = policy.Get("service"),
                 ["Schedule"] = policy.Get("schedule"),
                 ["Negate Source"] = Negated("srcaddr-negate", "srcaddr6-negate"),

@@ -299,8 +299,11 @@ public static class FortiConfigParser
             if (node.Name == "firewall DoS-policy" && node.Kind == "config")
             {
                 var policies = node.Children.Where(c => c.Kind == "edit").ToList();
-                dosPolicyCount += policies.Count;
-                Record("zone_protection", new(policies.Count > 0 ? "Pass" : "Fail", $"{policies.Count} DoS policy entry(s)", "Untrust Zone / DoS Flood Protection"), vdom);
+                // Status is "enable" unless the file says otherwise (FortiOS CLI reference, config firewall DoS-policy).
+                int enabled = policies.Count(p => p.Get("status", "enable") == "enable");
+                bool unclear = policies.Any(p => p.Get("status", "enable") is not ("enable" or "disable"));
+                dosPolicyCount += enabled;
+                Record("zone_protection", new(enabled > 0 ? "Pass" : unclear ? "Unknown" : "Fail", $"{policies.Count} DoS policy entry(s), {enabled} enabled", "Untrust Zone / DoS Flood Protection"), vdom);
             }
             if (node.Name == "firewall local-in-policy" && node.Kind == "config")
                 localInCount += node.Children.Count(c => c.Kind == "edit");

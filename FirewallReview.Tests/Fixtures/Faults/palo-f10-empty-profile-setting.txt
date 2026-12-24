@@ -1,0 +1,69 @@
+sw-version: 11.1.4
+config {
+devices {
+ localhost.localdomain {
+  vsys {
+   vsys1 {
+    rulebase {
+     security {
+      rules {
+       "group-without-name" {
+        from lan;
+        to dmz;
+        source 10.10.1.0/24;
+        destination 10.20.0.10;
+        source-user any;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group;
+        }
+       }
+       "empty-group-list" {
+        from lan;
+        to dmz;
+        source 10.10.1.0/24;
+        destination 10.20.0.11;
+        source-user any;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group [ ];
+        }
+       }
+       "empty-profiles" {
+        from lan;
+        to dmz;
+        source 10.10.1.0/24;
+        destination 10.20.0.12;
+        source-user any;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         profiles {
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
+}

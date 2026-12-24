@@ -1,0 +1,92 @@
+sw-version: 11.1.4
+config {
+devices {
+ localhost.localdomain {
+  vsys {
+   vsys1 {
+    profile-group {
+     std-profiles {
+      virus default;
+      spyware strict;
+      vulnerability strict;
+     }
+    }
+    rulebase {
+     security {
+      rules {
+       "source-mixed" {
+        from lan;
+        to dmz;
+        source [ any 10.10.1.11 ];
+        destination 10.20.0.11;
+        source-user any;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+       "destination-mixed" {
+        from lan;
+        to dmz;
+        source 10.10.1.0/24;
+        destination [ any 10.20.0.12 ];
+        source-user any;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+       "service-mixed" {
+        from lan;
+        to dmz;
+        source 10.10.1.0/24;
+        destination 10.20.0.13;
+        source-user any;
+        category any;
+        application any;
+        service [ any service-https ];
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+       "application-mixed" {
+        from lan;
+        to dmz;
+        source 10.10.1.0/24;
+        destination 10.20.0.14;
+        source-user any;
+        category any;
+        application [ any ssl ];
+        service any;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
+}

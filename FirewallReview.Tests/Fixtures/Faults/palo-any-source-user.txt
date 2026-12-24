@@ -1,0 +1,109 @@
+sw-version: 11.1.4
+config {
+devices {
+ localhost.localdomain {
+  vsys {
+   vsys1 {
+    profile-group {
+     std-profiles {
+      virus default;
+      spyware strict;
+      vulnerability strict;
+     }
+    }
+    rulebase {
+     security {
+      rules {
+       "named-user" {
+        from lan;
+        to dmz;
+        source any;
+        destination 10.20.0.11;
+        source-user lab\alice;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+       "known-user" {
+        from lan;
+        to dmz;
+        source any;
+        destination 10.20.0.12;
+        source-user known-user;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+       "pre-logon" {
+        from lan;
+        to dmz;
+        source any;
+        destination 10.20.0.13;
+        source-user pre-logon;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+       "unknown-user" {
+        from lan;
+        to dmz;
+        source any;
+        destination 10.20.0.14;
+        source-user unknown;
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+       "named-or-unknown" {
+        from lan;
+        to dmz;
+        source any;
+        destination 10.20.0.15;
+        source-user [ lab\alice unknown ];
+        category any;
+        application ssl;
+        service application-default;
+        action allow;
+        log-setting to-collector;
+        log-end yes;
+        description "Lab rule";
+        profile-setting {
+         group std-profiles;
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ }
+}
+}

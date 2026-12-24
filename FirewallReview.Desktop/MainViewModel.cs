@@ -327,7 +327,7 @@ public partial class MainViewModel : UiOperation
         : $"Read {Path.GetFileName(_lastPath)} again with the current vendor and site name (F5)";
 
     /// <summary>True when some active rules have no usable hit counter, so a counter file would help.</summary>
-    private bool NeedsHitCounters => _result?.Alerts.Any(a => a.Id == "ALT-EVD-001" && a.Status == "Needs evidence") == true;
+    private bool NeedsHitCounters => _result?.Alerts.Any(a => a.Id == "ALT-EVD-001" && a.AffectedCount > 0) == true;
     public bool CanAddHitCounters => NeedsHitCounters && !IsBusy;
 
     protected override void OnBusyChanged()

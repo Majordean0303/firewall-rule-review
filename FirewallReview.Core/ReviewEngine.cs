@@ -50,10 +50,12 @@ public static class ReviewEngine
     }
 
     // Two or more port numbers joined by a dash. In "443:1024-65535" (FortiOS) the part after the colon is the source port.
-    private static readonly Regex PortChain = new(@"(?:(?<![A-Za-z\d.])|(?<=tcp|udp|sctp|ports?))(?<!\d:)\d{1,5}(?:\s*[-–]\s*\d{1,5})+(?![\d.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+    private static readonly Regex PortChain = new(@"(?:(?<![A-Za-z0-9.])|(?<=tcp|udp|sctp|ports?))(?<![0-9]:)[0-9]{1,5}(?:\s*[-–]\s*[0-9]{1,5})+(?![0-9.])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
     private static readonly Regex ProtocolNames = new(@"(?:tcp|udp|sctp|icmp|(?<![A-Za-z])ports?)(?:[-_/&+\s]*(?:tcp|udp|sctp|icmp|ports?))*", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-    // Ports that administrators name on their own: "tcp-80-443" can mean two ports as well as a range.
-    private static readonly HashSet<int> UsualSinglePorts = [20, 21, 22, 23, 25, 53, 80, 88, 110, 123, 135, 139, 143, 161, 162, 389, 443, 445, 465, 514, 587, 636, 993, 995, 1433, 1521, 3306, 3389, 5432, 8080, 8443];
+
+    /// <summary>Full-width characters and the digits of other scripts as plain ASCII, so "tcp/２０-３０" reads like "tcp/20-30".</summary>
+    private static string PlainDigits(string text) => text.All(char.IsAscii) ? text : string.Concat(text.Select(c =>
+        c is >= '\uFF01' and <= '\uFF5E' ? (char)(c - 0xFEE0) : char.IsDigit(c) ? (char)('0' + CharUnicodeInfo.GetDecimalDigitValue(c)) : c));
 
     private static ServicePorts ReadPorts(string service)
     {
@@ -73,12 +75,15 @@ public static class ReviewEngine
             // In "udp/53,20-30" the protocol also holds for the ports after the comma.
             var inherited = numeric ? previous : null;
             previous = names.Count > 0 ? ProtocolsOf(names[^1].Value) : inherited;
+            int following = 0;
             rest.Add(PortChain.Replace(member, chain =>
             {
                 var numbers = chain.Value.Split('-', '–').Select(n => int.Parse(n.Trim(), CultureInfo.InvariantCulture)).ToArray();
                 if (numbers.Any(n => n > 65535))
                     return chain.Value;
-                var name = names.LastOrDefault(m => m.Index < chain.Index) ?? names.FirstOrDefault();
+                while (following < names.Count && names[following].Index < chain.Index)
+                    following++;
+                var name = following > 0 ? names[following - 1] : names.FirstOrDefault();
                 var explicitPorts = name is not null || numeric;
                 var protocols = name is not null ? ProtocolsOf(name.Value) : inherited ?? (Protocols.Tcp | Protocols.Udp);
                 if (numbers is [<= 1, 65535])
@@ -89,7 +94,9 @@ public static class ReviewEngine
                 if (explicitPorts)
                     foreach (var n in numbers)
                         ports.Ranges.Add((n, n, protocols, true));
-                bool twoPorts = chain.Index > 0 && member[chain.Index - 1] == '-' && numbers.All(UsualSinglePorts.Contains);
+                // "udp-500-4500" can mean two ports as well as a range: the ports in between are possible, not proven.
+                int end = chain.Index + chain.Length;
+                bool twoPorts = (chain.Index > 0 && member[chain.Index - 1] == '-') || (end < member.Length && member[end] == '-');
                 for (int i = 1; i < numbers.Length; i++)
                     if (numbers[i - 1] < numbers[i])
                         ports.Ranges.Add((numbers[i - 1], numbers[i], protocols, explicitPorts && numbers.Length == 2 && !twoPorts));
@@ -130,6 +137,7 @@ public static class ReviewEngine
     private static ServiceAnswers ReadService(string service, string application, string category, bool paloAlto)
     {
         bool Unknown(string v) => v.Length == 0 || Eq(v, "unknown");
+        service = PlainDigits(service);
         var ports = ReadPorts(service);
         bool anyApplication = Members(application).Any(a => Eq(a, "any"));
         if (paloAlto && anyApplication && Members(service).Any(s => Eq(s, "application-default")))

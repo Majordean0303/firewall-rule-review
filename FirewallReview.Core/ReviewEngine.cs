@@ -76,6 +76,7 @@ public static class ReviewEngine
             var inherited = numeric ? previous : null;
             previous = names.Count > 0 ? ProtocolsOf(names[^1].Value) : inherited;
             int following = 0;
+            bool? protocolLast = null;
             rest.Add(PortChain.Replace(member, chain =>
             {
                 var numbers = chain.Value.Split('-', '–').Select(n => int.Parse(n.Trim(), CultureInfo.InvariantCulture)).ToArray();
@@ -83,7 +84,14 @@ public static class ReviewEngine
                     return chain.Value;
                 while (following < names.Count && names[following].Index < chain.Index)
                     following++;
-                var name = following > 0 ? names[following - 1] : names.FirstOrDefault();
+                // "tcp/20-30" names the protocol before the range and "20-30/tcp" after it. The name that touches the range counts;
+                // when both or neither does, the member's first range shows which way round it is written.
+                var before = following > 0 ? names[following - 1] : null;
+                var after = following < names.Count ? names[following] : null;
+                protocolLast ??= before is null;
+                bool touchesBefore = before is not null && Touching(member, before.Index + before.Length, chain.Index);
+                bool touchesAfter = after is not null && Touching(member, chain.Index + chain.Length, after.Index);
+                var name = (touchesBefore != touchesAfter ? touchesAfter : protocolLast.Value) ? after ?? before : before ?? after;
                 var explicitPorts = name is not null || numeric;
                 var protocols = name is not null ? ProtocolsOf(name.Value) : inherited ?? (Protocols.Tcp | Protocols.Udp);
                 if (numbers is [<= 1, 65535])
@@ -107,6 +115,9 @@ public static class ReviewEngine
         ports.Rest = string.Join(", ", rest);
         return ports;
     }
+
+    /// <summary>True when no space or other text separates the protocol name from the range.</summary>
+    private static bool Touching(string member, int from, int to) => member.AsSpan(from, to - from).Trim("/_-").IsEmpty;
 
     private static Protocols ProtocolsOf(string names)
     {

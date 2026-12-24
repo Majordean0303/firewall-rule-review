@@ -22,6 +22,7 @@ The same file can give different results than in 2.2.0. Where 2.2.0 passed a che
 - Output captured with paging on is read, and the notice says that the pager prompts were removed. The Evidence guide and the collection commands now turn paging off first.
 - A quoted value that is never closed no longer swallows the policies after it.
 - Lines that cannot be read, cut sections, entries outside a section and incomplete policies are named. A setting that could not be read counts as unknown, not as its default.
+- When a policy has a line that cannot be read, the shadowing and documentation alerts show **Needs evidence** and name the rule.
 - The same policies captured twice are read once. Captures that differ are listed separately and are not compared with each other for shadowing.
 
 ### Added

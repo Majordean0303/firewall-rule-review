@@ -118,6 +118,13 @@ public class FalsePassTests
         var alert = Alert(ReviewForti(Forti(1), Forti(2, ("Source", "unknown"), ("Hit Count", "0"))), "ALT-HYG-002");
         Assert.Equal("Needs evidence", alert.Status);
         Assert.Contains("unknown source, destination or service", alert.Observation);
+        // The same holds when the unknown address is on the used rule that the unused one may mirror.
+        foreach (var field in new[] { "Source", "Destination" })
+        {
+            alert = Alert(ReviewForti(Forti(1, (field, "unknown")), Forti(2, ("Hit Count", "0"))), "ALT-HYG-002");
+            Assert.Equal("Needs evidence", alert.Status);
+            Assert.Contains("unknown source, destination or service", alert.Observation);
+        }
     }
 
     [Theory]
@@ -156,6 +163,10 @@ public class FalsePassTests
     [InlineData("8000-9000/tcp", "Triggered", "Pass", "Pass")]
     [InlineData("HTTPS, tcp/5000-6000", "Triggered", "Triggered", "Pass")]
     [InlineData("tcp/1-65534", "Triggered", "Triggered", "Triggered")]
+    [InlineData("tcp/5980-5985", "Triggered", "Pass", "Pass")]
+    [InlineData("tcp/5986-5990", "Triggered", "Pass", "Pass")]
+    // No port is higher than 65535, so this is a name with two numbers and not a range.
+    [InlineData("branch-24-70000", "Pass", "Pass", "Pass")]
     // The part after the colon is the source port range in FortiOS notation.
     [InlineData("tcp/443-444:1024-65535", "Pass", "Pass", "Pass")]
     public void A_port_range_that_contains_a_port_of_the_check_triggers_it(string service, string admin, string database, string cleartext)
@@ -175,6 +186,14 @@ public class FalsePassTests
     [InlineData("udp/20-30, tcp/20-30", "Triggered", "Pass", "Triggered")]
     [InlineData("tcp-udp/20-30", "Triggered", "Pass", "Triggered")]
     [InlineData("sctp/20-30", "Pass", "Pass", "Pass")]
+    [InlineData("udp/3380-3390", "Triggered", "Pass", "Pass")]
+    // Two ranges in one cell, each with its own protocol before or after it.
+    [InlineData("20-30/udp 5000-6000/tcp", "Triggered", "Triggered", "Pass")]
+    [InlineData("5000-6000/udp 20-30/tcp", "Triggered", "Pass", "Triggered")]
+    [InlineData("20-30 udp 5000-6000 tcp", "Triggered", "Triggered", "Pass")]
+    [InlineData("udp/20-30 tcp/5000-6000", "Triggered", "Triggered", "Pass")]
+    [InlineData("udp/53 5000-6000/tcp", "Triggered", "Triggered", "Pass")]
+    [InlineData("udp/20-30 5000-6000", "Pass", "Pass", "Pass")]
     public void The_protocol_of_a_range_decides_which_services_it_permits(string service, string admin, string database, string cleartext) =>
         AssertService(ReviewForti(Forti(1, ("Service", service))), admin, database, cleartext);
 
@@ -183,6 +202,7 @@ public class FalsePassTests
     [InlineData("any")]
     [InlineData("HTTPS, ALL")]
     [InlineData("ALL_TCP")]
+    [InlineData("ALL_UDP")]
     [InlineData("1-65535")]
     [InlineData("tcp/1-65535")]
     [InlineData("TCP_0-65535")]

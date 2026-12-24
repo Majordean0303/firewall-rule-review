@@ -84,6 +84,18 @@ public partial class AboutViewModel : ObservableObject
         ChangelogHistory.Clear();
 
         ChangelogHistory.Add(new ChangelogEntryItem(
+            "v2.3.0",
+            "2026-12-25",
+            "Checks no longer pass without proof, FortiGate captures are read more carefully, a menu button and a Linux install without root",
+            new ObservableCollection<string>
+            {
+                "Alerts and controls that passed without proof now show Needs evidence, and port ranges and services for every TCP or UDP port are counted. Results and scores can differ from 2.2.0.",
+                "FortiGate: paged captures, open quotes and repeated captures are handled, unreadable lines are named, and some settings no longer count as protection.",
+                "A menu button in the title bar opens and closes the side menu.",
+                "Linux installs for your own user without root, and the Linux and macOS archives keep the program and scripts executable."
+            }));
+
+        ChangelogHistory.Add(new ChangelogEntryItem(
             "v2.2.0",
             "2026-12-15",
             "Missing evidence is never a pass, tolerant imports, faster and more accurate shadowing, one navigation",

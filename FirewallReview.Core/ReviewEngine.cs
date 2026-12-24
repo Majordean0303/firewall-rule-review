@@ -530,7 +530,9 @@ public static class ReviewEngine
         string[] shadowSelectors = pa
             ? ["Source Zone", "Source Address", "Destination Zone", "Destination Address", "Application", "Service", "URL Category"]
             : ["From", "Source", "To", "Destination", "Service"];
-        var shadowGap = active.Any(r => shadowSelectors.Any(c => Unknown(r.Get(c))));
+        // Neither can a rule with a line that was not read: it may cover others, or hold a condition that says it does not.
+        var unreadRules = active.Where(r => Eq(r.Get("Unsupported Constraints"), "unknown")).ToList();
+        var shadowGap = unreadRules.Count > 0 || active.Any(r => shadowSelectors.Any(c => Unknown(r.Get(c))));
 
         var alerts = new List<SecurityAlert>();
         void AddRuleAlert(string id, string severity, string category, string title, List<PolicyRule> flagged, string observation, string impact, string recommendation, string cli, string dataPoints, bool needsEvidence = false)
@@ -647,7 +649,7 @@ public static class ReviewEngine
 
         var shadow = report.Tables["Shadowed Rules"];
         AddRuleAlert("ALT-HYG-001", "Medium", "Rule lifecycle", "Possible rule shadowing", shadow,
-            $"Rules whose exported selectors are covered by an earlier terminal rule: {shadow.Count}.",
+            $"Rules whose exported selectors are covered by an earlier terminal rule: {shadow.Count}.{(shadow.Count == 0 && unreadRules.Count > 0 ? $" Not a pass, a rule could not be read completely: {FormatRules(unreadRules)}." : "")}",
             "An earlier match can change the effective action or prevent a later rule from matching.",
             "Verify the rulebase scope, evaluation order and resolved objects on the target firewall.",
             pa ? "show running security-policy" : "show full-configuration firewall policy",
@@ -677,13 +679,15 @@ public static class ReviewEngine
 
         var undoc = pa ? report.Tables["NIST Violations"] : report.Tables["Undocumented Rules"];
         var undocMissing = active.All(r => !r.Fields.ContainsKey("NIST Documented") && !r.Fields.ContainsKey("Description"));
+        // "unknown" is what the import writes when the file does not show whether there is a description.
+        var undocUnread = active.Where(r => !r.Fields.ContainsKey("NIST Documented") && Eq(r.Get("Description"), "unknown")).ToList();
         AddRuleAlert("ALT-HYG-004", "Medium", "Rule lifecycle", "Rule documentation missing", undoc,
-            $"Rules flagged by the description or documentation field: {undoc.Count}.",
+            $"Rules flagged by the description or documentation field: {undoc.Count}.{(undoc.Count == 0 && undocUnread.Count > 0 ? $" Not a pass, the description of a rule is not known: {FormatRules(undocUnread)}." : "")}",
             "Reviewers may lack the business context to approve continued access.",
             "Record the owner, business purpose and change reference where available.",
             pa ? "configure -> show rulebase security" : "show full-configuration firewall policy",
             "Description / Comments / NIST Documented",
-            undocMissing);
+            undocMissing || undocUnread.Count > 0);
 
         var broad = report.Tables["Broad Subnet Rules"];
         AddRuleAlert("ALT-HYG-005", "Low", "Access scope", "Broad network prefix", broad,
@@ -931,7 +935,7 @@ public static class ReviewEngine
         string[] negate = ["Negate Source", "Negate Destination", "negate-source", "negate-destination"];
         string[] terminal = ["allow", "accept", "deny", "drop", "reject", "reset-client", "reset-server", "reset-both"];
         bool Eligible(PolicyRule r) => terminal.Any(a => Eq(r.Get("Action"), a)) && !IsDisabledValue(r.Get("Disabled"))
-            && !IsTruthyFlag(r.Get("Unsupported Constraints")) && !IsDisabledValue(r.Get("Status")) && !negate.Any(c => r.Get(c).Length > 0 && !Eq(r.Get(c), "no") && !Eq(r.Get(c), "false") && !Eq(r.Get(c), "unknown"))
+            && !IsTruthyFlag(r.Get("Unsupported Constraints")) && !Eq(r.Get("Unsupported Constraints"), "unknown") && !IsDisabledValue(r.Get("Status")) && !negate.Any(c => r.Get(c).Length > 0 && !Eq(r.Get(c), "no") && !Eq(r.Get(c), "false") && !Eq(r.Get(c), "unknown"))
             && required.All(c => r.Fields.ContainsKey(c) && r.Get(c).Length > 0);
         bool[] address = required.Select(c => c is "Source" or "Destination" or "Source Address" or "Destination Address").ToArray();
 

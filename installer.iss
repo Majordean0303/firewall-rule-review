@@ -4,7 +4,7 @@
 #define MyAppName "Firewall Rule Review"
 #endif
 #ifndef MyAppVersion
-#define MyAppVersion "2.3.0"
+#define MyAppVersion "2.3.1"
 #endif
 #define MyAppPublisher "Yash Nalawde"
 #define MyAppURL "https://github.com/LazyAutomatar/Firewall-Rule-Review"

@@ -47,8 +47,15 @@ public static class PolicyReader
         "Profile", "Security Profiles", "Options", "Log", "Log At Session Start", "Log At Session End", "NIST Documented", "Rule Usage Rule Usage"
     };
 
-    /// <summary>Whether a rule field holds text someone wrote, such as a description or a column this app does not know.</summary>
-    public static bool IsFreeText(string column) => !KeyColumns.Contains(column) && !SettingColumns.Contains(column);
+    /// <summary>How the secrets in the cells of a column are hidden. A column this app does not know holds text someone wrote, or a secret by its name.</summary>
+    private static Func<string, string> SecretHiding(string column) =>
+        KeyColumns.Contains(column) ? value => value
+        : SettingColumns.Contains(column) ? SecretRedactor.Redact
+        : SecretRedactor.NamesSecret(column) ? value => string.IsNullOrWhiteSpace(value) ? value : SecretRedactor.Mark
+        : SecretRedactor.RedactComment;
+
+    /// <summary>A field of a rule without the secrets in it, as the import stores it.</summary>
+    public static string HideSecrets(string column, string value) => SecretHiding(column)(value);
 
     private const string GuideHint = "Policy review › Evidence guide lists the supported captures and commands.";
 
@@ -305,6 +312,7 @@ public static class PolicyReader
         if (pa)
             absent.AddRange(PaloQuietOptional.Where(h => !Has(h)));
 
+        var hiding = headers.Select(SecretHiding).ToArray();
         var rules = new List<PolicyRule>();
         var blankRows = new SortedSet<int>();
         var skipped = new List<string>(problems);
@@ -332,7 +340,7 @@ public static class PolicyReader
                     continue;
                 }
                 // Secrets only appear in free text; redacting names and selectors would rewrite "Password reset portal".
-                map[headers[j]] = KeyColumns.Contains(headers[j]) ? value : IsFreeText(headers[j]) ? SecretRedactor.RedactComment(value) : SecretRedactor.Redact(value);
+                map[headers[j]] = hiding[j](value);
             }
             foreach (var column in absent)
                 map[column] = "unknown";

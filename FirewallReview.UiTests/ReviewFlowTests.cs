@@ -312,4 +312,39 @@ public class ReviewFlowTests
         }
         finally { File.Delete(csv); }
     }
+
+    /// <summary>Every secret is invented. Columns named after one, setting columns and findings.</summary>
+    [AvaloniaFact]
+    public async Task Evidence_hides_secrets_in_named_columns_settings_and_findings()
+    {
+        var csv = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".csv");
+        await File.WriteAllTextAsync(csv, "Name,Source Address,Destination Address,Service,Action,URL Category,Password,Token,SNMP Community,PSK,Source User,Tags\n" +
+            "r1,192.0.2.1,198.51.100.1,tcp-443,allow,any,Zebracol,Zebratok,Zebrasnmp,Zebrapsk,ops secret=Zebrauser staff,last field\n");
+        try
+        {
+            var model = new MainViewModel();
+            await model.LoadAsync(csv);
+            var row = Assert.Single(model.Rows);
+            Assert.All(row.Rule.Fields.Values, value => Assert.DoesNotContain("Zebra", value));
+            Assert.DoesNotContain("Zebra", row.Evidence);
+            Assert.Contains("Password: [REDACTED]", row.Evidence);
+            Assert.Contains("Source User: ops secret=[REDACTED] staff", row.Evidence);
+            Assert.Contains("Tags: last field", row.Evidence);
+
+            // Text that did not come through an import is hidden here too.
+            foreach (var (column, value) in new[] { ("Password", "Zebra"), ("SNMP Community", "Zebra"), ("PSK", "Zebra"), ("Source User", "ops password=Zebra"), ("Profile", "token: Zebra"), ("Name", "web secret=Zebra") })
+            {
+                var rule = new FirewallReview.Core.PolicyRule(1, new() { [column] = value, ["Service"] = "tcp-443" });
+                var direct = new RuleRow(rule, "High", FirewallReview.Core.FirewallVendor.PaloAlto).Evidence;
+                Assert.DoesNotContain("Zebra", direct);
+                Assert.Contains(column + ": ", direct);
+                Assert.Contains("Service: tcp-443", direct);
+            }
+            var clean = new FirewallReview.Core.PolicyRule(1, new() { ["Service"] = "tcp-443" });
+            var finding = new RuleRow(clean, "High", FirewallReview.Core.FirewallVendor.PaloAlto, ["[HIGH] Broad rule, password=Zebra", "[LOW] community: Zebra"]).Evidence;
+            Assert.DoesNotContain("Zebra", finding);
+            Assert.Contains("[HIGH] Broad rule, password=[REDACTED]", finding);
+        }
+        finally { File.Delete(csv); }
+    }
 }

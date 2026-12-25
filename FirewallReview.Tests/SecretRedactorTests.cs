@@ -288,7 +288,8 @@ public class SecretRedactorTests
             Assert.DoesNotContain("zebra", shown, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("[REDACTED]", shown);
             // A report that was exported and imported again shows the same text.
-            Assert.Equal(shown, await Csv(shown));
+            // Reading the shown text again, as an exported report opened as an export, brings nothing back.
+            Assert.True(SecretComparisonTests.ShowsNoMore(await Csv(shown), shown), shown);
         }
     }
 
@@ -313,13 +314,75 @@ public class SecretRedactorTests
     [InlineData("Passphrase rotation every year")]
     [InlineData("monkey: zoo network")]
     [InlineData("Web access for branch, ticket CHG0012345, 10.20.30.40")]
-    public async Task Ordinary_words_in_a_rule_comment_survive(string text) =>
-        Assert.All(await Imported(text), shown => Assert.Equal(text, shown));
+    [InlineData("VPN to partner Contoso (PSK)")]
+    [InlineData("https://jira.example.com/browse/KEY-123")]
+    [InlineData("JIRA KEY-1234 web access")]
+    [InlineData("LDAP password change to DC")]
+    public async Task Ordinary_words_in_a_rule_comment_look_as_in_2_3_0(string text) =>
+        Assert.All(await Imported(text), shown => Assert.Equal(SecretComparisonTests.Redact230(text), shown));
 
-    // ---- Both sides at once: no harmless comment changes, and none of them helps a secret to stay readable. ----
+    /// <summary>Hidden in 2.3.0 and readable in the first version of this change: an ordinary word is only the first part of the value.</summary>
+    [Theory]
+    [InlineData("set psksecret Change-Me-Zebra")]
+    [InlineData("snmp-server community service-zebra RO")]
+    [InlineData("enable secret Change-Me-Zebra")]
+    [InlineData("set psksecret reset-Zebra-four")]
+    [InlineData("snmp-server community management-zebrathree RO")]
+    [InlineData("set password change-me-zebra")]
+    [InlineData("username admin secret change-me-zebra")]
+    [InlineData("radius-server host 1.1.1.1 key Service-Zebra")]
+    [InlineData("pre-shared-key Service.Zebra")]
+    [InlineData("passphrase reset-me-zebra")]
+    [InlineData("phash change.zebra;")]
+    [InlineData("PSK change.me.zebra")]
+    [InlineData("password Change_Me_Zebra")]
+    [InlineData("vpn password change/me/zebra")]
+    [InlineData("the vpn password reset,zebra")]
+    [InlineData("Tunnel to branch, PSK Reset+Zebra")]
+    [InlineData("Tunnel to branch, PSK Portal\u200BZebra")]
+    [InlineData("Tunnel to branch, token service@zebra")]
+    [InlineData("snmp-server user u g v3 auth foo Zebra")]
+    public async Task An_ordinary_word_joined_to_a_value_does_not_keep_it_readable(string text) =>
+        Assert.All(await Imported(text), shown =>
+        {
+            Assert.DoesNotContain("zebra", shown, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("[REDACTED]", shown);
+        });
+
+    /// <summary>Texts that now stay readable must not take a secret that stands in the same place with them.</summary>
+    [Theory]
+    [InlineData("Zebra (PSK)")]
+    [InlineData("Branch north, Zebra (PSK)")]
+    [InlineData("Branch north: Zebra (PSK)")]
+    [InlineData("VPN to partner Contoso, use Zebra (PSK)")]
+    [InlineData("VPN to partner Contoso (PSK) Zebra")]
+    [InlineData("VPN to partner Contoso (PSK): Zebra")]
+    [InlineData("VPN to partner Contoso (PSK), Zebra42")]
+    [InlineData("https://portal.example.com/?user=ops&token=Zebra")]
+    [InlineData("https://portal.example.com/?pw=Zebra&x=1")]
+    [InlineData("https://jira.example.com/browse/KEY-123, PSK Zebra")]
+    [InlineData("https://jira.example.com/browse/KEY-123 PSK: Zebra")]
+    [InlineData("password https://portal.example.com/Zebra")]
+    [InlineData("JIRA KEY-Zebra1234")]
+    [InlineData("JIRA KEY-1234-Zebra")]
+    [InlineData("JIRA KEY-1234 PSK Zebra")]
+    [InlineData("LDAP password change to Zebra")]
+    [InlineData("LDAP password change to DC-Zebra")]
+    [InlineData("LDAP password change to DC: Zebra")]
+    [InlineData("password reset to the Zebra")]
+    [InlineData("mdp: Zebra")]
+    [InlineData("Kennw\u00F6rter: Zebra")]
+    public async Task A_secret_in_the_place_of_a_harmless_word_is_hidden(string text) =>
+        Assert.All(await Imported(text), shown => Assert.DoesNotContain("zebra", shown, StringComparison.OrdinalIgnoreCase));
+
+    // ---- Both sides at once: no harmless comment loses more than in 2.3.0, and none of them helps a secret to stay readable. ----
 
     private static readonly string[] Harmless =
     [
+        // Names of a secret that only label something, and links and tickets that contain one.
+        "VPN to partner Contoso (PSK)", "Site-to-site VPN with Contoso (IKEv2, PSK)", "https://jira.example.com/browse/KEY-123", "Approved in https://jira.example.com/browse/KEY-123",
+        "See https://wiki.example.com/x/PSK-rollout?page=2 for the steps", "Password reset at https://portal.example.com/password/reset", "JIRA KEY-1234 web access", "KEY-17: guest network",
+        "LDAP password change to DC", "Password change to the domain controllers", "Kerberos password change to AD",
         // Words that also name a secret.
         "Password reset portal", "Self service password reset for staff", "Password manager for the help desk", "Password policy change, approved by the owner",
         "Password vault access for auditors", "Password expiry notices by mail", "Password synchronization with the directory", "Password sync to the cloud directory",
@@ -354,19 +417,20 @@ public class SecretRedactorTests
     // so these only stay readable as the end of a plain sentence.
     private static readonly string[] EndsWithTheName = ["Reset the password", "Renew the API key", "Users must change their password."];
     private static readonly string[] AroundTheName = ["{0}", "INC0012345 {0}", "vlan 1200, {0}"];
+    private static readonly string[] AroundTheLabel = ["{0}", "{0}, ticket CHG0012345", "INC0012345 {0}", "{0}, IPv6 only", "Branch north: {0}", "vlan 1200, {0}"];
 
     private static string[] HarmlessComments() =>
-        [.. Harmless.SelectMany(text => (EndsWithTheName.Contains(text) ? AroundTheName : Around).Select(a => string.Format(a, text)))];
+        [.. Harmless.SelectMany(text => (EndsWithTheName.Contains(text) ? AroundTheName : text.EndsWith("PSK)") ? AroundTheLabel : Around).Select(a => string.Format(a, text)))];
 
     [Fact]
-    public async Task No_harmless_comment_changes_in_any_import()
+    public async Task Harmless_comments_look_as_in_2_3_0_in_any_import()
     {
         var comments = HarmlessComments();
         Assert.True(comments.Length > 900, $"{comments.Length} comments");
         // An escaped quote in a FortiGate comment is split by the reader itself, before any secret is looked for.
         var plain = comments.Where(c => !c.Contains('"')).ToArray();
         static IEnumerable<string> Changed(string import, string[] texts, IEnumerable<string> shown) =>
-            texts.Zip(shown).Where(pair => pair.First != pair.Second).Select(pair => $"{import}: {pair.First}  =>  {pair.Second}");
+            texts.Zip(shown).Where(pair => SecretComparisonTests.Redact230(pair.First) != pair.Second).Select(pair => $"{import}: {pair.First}  =>  {pair.Second}");
         string[] changed =
         [
             .. Changed("CSV", comments, (await CsvRules(comments)).Select(r => r.Get("Description"))),
@@ -375,6 +439,8 @@ public class SecretRedactorTests
             // The Palo Alto reader takes a "[" at the start for the start of a list and drops it.
             .. Changed("Palo Alto", [.. plain.Where(c => c[0] != '[')], plain.Where(c => c[0] != '[').Select(Palo))
         ];
+        // 2.3.0 hides the word after a name that starts the comment ("Password reset portal"), and what it hides stays hidden.
+        Assert.InRange(comments.Count(c => c != SecretComparisonTests.Redact230(c)), 1, comments.Length / 4);
         Assert.True(changed.Length == 0, string.Join(Environment.NewLine, changed.Prepend($"{changed.Length} changed")));
     }
 
@@ -387,7 +453,7 @@ public class SecretRedactorTests
                 foreach (var together in new[] { $"{text}, {secret}", $"{text}\n{secret}", $"{secret}, {text}", $"{secret}\n{text}" })
                 {
                     var shown = SecretRedactor.RedactComment(together);
-                    if (shown.Contains("zebra", StringComparison.OrdinalIgnoreCase) || shown != SecretRedactor.RedactComment(shown))
+                    if (shown.Contains("zebra", StringComparison.OrdinalIgnoreCase) || !SecretComparisonTests.ShowsNoMore(SecretRedactor.RedactComment(shown), shown))
                         wrong.Add($"{together}  =>  {shown}".Replace("\n", "\\n"));
                 }
         Assert.True(wrong.Count == 0, string.Join(Environment.NewLine, wrong.Prepend($"{wrong.Count} wrong")));

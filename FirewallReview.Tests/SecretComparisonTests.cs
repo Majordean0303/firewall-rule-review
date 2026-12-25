@@ -123,6 +123,17 @@ public class SecretComparisonTests
         Assert.True(wrong.Count == 0, string.Join(Environment.NewLine, wrong.OrderBy(w => w.Length).Take(20).Prepend($"{wrong.Count} show more than 2.3.0")));
     }
 
+    /// <summary>A text longer than any firewall takes is not read by the rules of 2.3.0; it is hidden from the first place on where they could hide something.</summary>
+    [Fact]
+    public void Nothing_that_2_3_0_hides_becomes_readable_in_a_very_long_text()
+    {
+        var before = string.Concat(Enumerable.Repeat("Web access for the branch office. ", 130)) + "\n";
+        Assert.Equal(before, SecretRedactor.RedactComment(before));
+        string[] texts = [.. Texts(1_500, 42), "snmp-server user u g v3 auth foo Zebra1", "-----BEGIN PRIVATE KEY----- Zebra2", "tunnel -----BEGIN RSA PRIVATE KEY-----\nZebra3"];
+        var wrong = texts.Where(t => !ShowsNoMore(SecretRedactor.RedactComment(before + t), Redact230(before + t))).ToArray();
+        Assert.True(wrong.Length == 0, string.Join(Environment.NewLine, wrong.OrderBy(w => w.Length).Take(20).Prepend($"{wrong.Length} show more than 2.3.0")));
+    }
+
     [Fact]
     public async Task Nothing_that_2_3_0_hides_becomes_readable_in_an_imported_comment()
     {

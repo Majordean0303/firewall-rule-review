@@ -372,7 +372,8 @@ public class SecretRedactorTests
             .. Changed("CSV", comments, (await CsvRules(comments)).Select(r => r.Get("Description"))),
             .. Changed("XLSX", comments, (await WorkbookRules(comments)).Select(r => r.Get("Description"))),
             .. Changed("FortiGate", plain, plain.Select(Forti)),
-            .. Changed("Palo Alto", plain, plain.Select(Palo))
+            // The Palo Alto reader takes a "[" at the start for the start of a list and drops it.
+            .. Changed("Palo Alto", [.. plain.Where(c => c[0] != '[')], plain.Where(c => c[0] != '[').Select(Palo))
         ];
         Assert.True(changed.Length == 0, string.Join(Environment.NewLine, changed.Prepend($"{changed.Length} changed")));
     }

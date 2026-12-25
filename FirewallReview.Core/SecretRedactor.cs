@@ -13,7 +13,7 @@ public static partial class SecretRedactor
 {
     internal const string Mark = "[REDACTED]";
 
-    // A text without any of these holds nothing to hide; this check is cheaper than reading the text word by word or by patterns.
+    // Every name of a secret contains one of these. A text without any holds nothing to hide; this check is cheaper than reading the text word by word or by patterns.
     private static readonly SearchValues<string> Hints = SearchValues.Create(
     [
         "pass", "secret", "key", "communit", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN", "pw", "cred",
@@ -130,6 +130,7 @@ public static partial class SecretRedactor
         bool openOther = false, openAll = false, keptAll = false, afterOrdinary = false;
         bool valueBefore = false, signInClause = false;  // what was read so far may state a value for a name that follows
         int words = 0;                               // words since the clause began; one joined by signs counts once
+        int nextHint = 0;                            // where the next hint starts; only a word with one in it can name a secret
         static int Cut(int from, bool all) => all ? -1 : from;
 
         for (int i = 0; i < text.Length;)
@@ -162,12 +163,19 @@ public static partial class SecretRedactor
                         || (afterOrdinary && IsOneOf(word, ["to", "from"]) && !(word.Length == 2 && NamesPlace(text[i..])))))
                         return Cut(kept, keptAll);
                     afterOrdinary = false;
-                    int end = SecretNameEnd(word, previous, out openOther);
+                    if (nextHint < start)
+                    {
+                        nextHint = text[start..].IndexOfAny(Hints);
+                        nextHint = nextHint < 0 ? text.Length : start + nextHint;
+                    }
+                    int end = nextHint < i || IsOneOf(previous, ["auth", "priv"]) ? SecretNameEnd(word, previous, out openOther) : -1;
                     if (end < 0)
-                        valueBefore |= IsOneOf(word, Connectors) || LooksLikeSecret(word, 6, previous);
-                    previous = word;
-                    if (end < 0)
+                    {
+                        valueBefore = valueBefore || IsOneOf(word, Connectors) || LooksLikeSecret(word, 6, previous);
+                        previous = word;
                         continue;
+                    }
+                    previous = word;
                     open = start + end;
                     openAll = valueBefore || signInClause;
                     word = word[end..];

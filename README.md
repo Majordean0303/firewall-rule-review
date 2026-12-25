@@ -334,7 +334,7 @@ On Windows, **Review update** opens a confirmation step; **Download and install*
 ## Privacy and safety
 
 - The review is offline and read-only. The app never connects to a firewall and never changes the imported file.
-- The app sends no imported file and no report anywhere. It goes online only for the update check to GitHub Releases and for an update you choose to download. If a program crashes, Windows itself may send Microsoft a report that can include part of what the program had open; your Windows settings decide that.
+- Imported files and generated reports stay on your computer. The app goes online only for the update check to GitHub Releases and for an update you choose to download.
 - Pre-shared keys, SNMP communities and SNMPv3 keys, password hashes, server keys, private keys and API tokens are redacted from evidence panes, copied evidence and exports. In a rule comment they are found by their names: a secret without one, or used as a rule name, stays readable. Check reports for such secrets, internal addresses and names before sharing them outside your organisation.
 
 <a id="support"></a>

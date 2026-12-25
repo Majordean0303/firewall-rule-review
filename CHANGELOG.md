@@ -18,7 +18,8 @@ If a rule comment in your files holds a password or key, check reports you made 
 
 ### Good to know
 - Secrets are found by their names. A secret without such a name, a plain word right before the name, and a secret used as a rule name stay readable, so check a report before you share it.
-- A harmless comment can lose a word, such as "Password is required", or be hidden completely, such as "VPN to FW-BRANCH01 (PSK)".
+- A harmless comment that uses a word such as "key", "token" or "password" can lose the words after it, such as "SSH keys only, no passwords", or be hidden completely, such as "VPN to FW-BRANCH01 (PSK)". A harmless column such as "Key Contact" can be hidden too.
+- A secret that is named only "PIN" or "login" is not recognised yet.
 
 ### Changed
 - The single program file (`FirewallRuleReview.exe` on its own) is no longer offered for download. The ZIP replaces it.

@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace FirewallReview.Core;
@@ -11,16 +13,20 @@ public static class SecretRedactor
     private const string Mark = "[REDACTED]";
 
     // A text without any of these holds nothing to hide; this check is cheaper than reading the text word by word or by patterns.
-    private static readonly string[] Hints = ["pass", "secret", "key", "communit", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN", "pw", "cred"];
-    private static bool HasHint(string text) => Hints.Any(h => text.Contains(h, StringComparison.OrdinalIgnoreCase));
+    private static readonly SearchValues<string> Hints = SearchValues.Create(
+    [
+        "pass", "secret", "key", "communit", "psk", "token", "phash", "auth", "priv", "snmp", "tacacs", "radius", "BEGIN", "pw", "cred",
+        "kennwort", "schl", "contrase", "clave", "senha", "wachtwoord", "parola"
+    ], StringComparison.OrdinalIgnoreCase);
+    private static bool HasHint(string text) => text.AsSpan().ContainsAny(Hints);
 
     // ---- Free text --------------------------------------------------------------------------------------------
 
     // Names of a secret. Anything written directly behind one ("pskZebra", "psk1") counts as the next word.
-    private static readonly string[] SecretAnywhere = ["password", "passwort", "passwd", "passw", "passphrase", "passcode", "secret", "pwd"];
+    private static readonly string[] SecretAnywhere = ["password", "passwort", "passwd", "passw", "passphrase", "passcode", "secret", "pwd", "kennwort", "wachtwoord", "contrase\u00F1a", "contrasena"];
     private static readonly string[] SecretAtStart = ["psk", "phash"];
-    private static readonly string[] SecretAtEnd = ["psk", "phash", "key", "token", "community", "communitie", "pass"];
-    private static readonly string[] SecretAlone = ["pw", "cred", "credential"];
+    private static readonly string[] SecretAtEnd = ["psk", "phash", "key", "token", "community", "communitie", "pass", "schl\u00FCssel", "schluessel"];
+    private static readonly string[] SecretAlone = ["pw", "cred", "credential", "passe", "clave", "senha", "parola"];
     private static readonly string[] NoSecret =
     [
         "monkey", "donkey", "turkey", "turnkey", "hockey", "jockey", "whiskey", "mickey", "secretary", "secretaries", "secretariat", "pskov",
@@ -32,16 +38,26 @@ public static class SecretRedactor
     private static readonly string[] OrdinaryNext =
     [
         "reset", "portal", "policy", "policies", "change", "changes", "management", "manager", "rotation", "vault", "expiry", "expiration", "recovery",
-        "protected", "protection", "complexity", "history", "lockout", "requirement", "requirements", "generator", "synchronization", "synchronisation", "less"
+        "protected", "protection", "complexity", "history", "lockout", "requirement", "requirements", "generator", "synchronization", "synchronisation", "sync", "authentication", "less"
     ];
     // "key", "token", "community" and "pass" also have meanings of their own.
     private static readonly string[] OrdinaryNextOther =
     [
         "account", "accounts", "server", "servers", "service", "services", "center", "centre", "health", "college", "school", "clinic", "forum", "hub",
-        "ring", "broker", "issuer", "exchange", "distribution", "through", "traffic"
+        "ring", "broker", "issuer", "exchange", "distribution", "through", "traffic", "infrastructure", "edition"
     ];
     private static readonly string[] Connectors =
-        ["is", "are", "was", "were", "be", "been", "being", "as", "equals", "equal", "now", "use", "uses", "used", "using", "set", "ist"];
+        ["is", "are", "was", "were", "be", "been", "being", "as", "equals", "equal", "now", "use", "uses", "used", "using", "set", "ist", "est", "es", "\u00E9", "\u00E8"];
+
+    // Letters with digits that people write in comments and that are no secret, and what a plain number belongs to.
+    private static readonly string[] KnownNames =
+    [
+        "ipv4", "ipv6", "http2", "http3", "tls12", "tls13", "oauth2", "saml2", "ikev1", "ikev2", "x509", "h323", "office365", "o365", "m365",
+        "md5", "sha1", "sha256", "sha384", "sha512", "aes128", "aes256"
+    ];
+    private static readonly string[] TicketStarts = ["CHG", "INC", "REQ", "RITM", "TASK", "PRB", "TKT"];
+    private static readonly string[] NumberNames = ["tcp", "udp", "port", "ports", "vlan"];
+
 
     /// <summary>
     /// Hides the secret in a rule comment or another free text. From the first name of a secret on, the rest of the text is
@@ -53,6 +69,8 @@ public static class SecretRedactor
     {
         if (string.IsNullOrEmpty(input))
             return string.Empty;
+        if (input.Contains("://", StringComparison.Ordinal))
+            input = HideLogins(input);
         if (!HasHint(input))
             return input;
         var text = input.AsSpan();
@@ -71,16 +89,15 @@ public static class SecretRedactor
                 var word = text[start..i];
                 if (open < 0)
                 {
-                    if (kept >= 0 && (IsOneOf(word, Connectors) || LooksLikeSecret(word, 1) || (afterOrdinary && IsOneOf(word, ["to", "from"]))))
+                    if (kept >= 0 && (IsOneOf(word, Connectors) || LooksLikeSecret(word, 1, previous) || (afterOrdinary && IsOneOf(word, ["to", "from"]))))
                         return Hide(input, kept, keptAll);
                     afterOrdinary = false;
                     int end = SecretNameEnd(word, previous, out openOther);
+                    if (end < 0)
+                        valueBefore |= IsOneOf(word, Connectors) || LooksLikeSecret(word, 6, previous);
                     previous = word;
                     if (end < 0)
-                    {
-                        valueBefore |= IsOneOf(word, Connectors) || LooksLikeSecret(word, 6);
                         continue;
-                    }
                     open = start + end;
                     openAll = valueBefore || signInClause;
                     word = word[end..];
@@ -92,7 +109,7 @@ public static class SecretRedactor
                 if (kept < 0)
                     (kept, keptAll) = (open, openAll);
                 open = -1;
-                afterOrdinary = true;
+                afterOrdinary = !IsOneOf(word, ["sync", "synchronization", "synchronisation"]);   // "password reset to x", but "password sync to the directory"
                 previous = word;
                 continue;
             }
@@ -119,6 +136,8 @@ public static class SecretRedactor
                 else
                     valueBefore = true;
             }
+            else if (open >= 0 && openAll && !joinsWords && (c == '\n' || !char.IsWhiteSpace(c)))
+                return Mark;                         // "x (PSK), reset it later": the clause ends with the name, so what follows cannot make it harmless
             else if (c == '(')
                 signInClause = true;
             else if (c is ',' or '.' or ';' && (i + 1 == text.Length || char.IsWhiteSpace(text[i + 1])))
@@ -126,6 +145,35 @@ public static class SecretRedactor
             i++;
         }
         return open >= 0 && openAll ? Mark : input;
+    }
+
+    /// <summary>Hides name and password of a login inside a link ("https://name:password@host"), which no word announces.</summary>
+    private static string HideLogins(string text)
+    {
+        StringBuilder? output = null;
+        int copied = 0, end = 0, lastAt = -1;        // where the unbroken text around the link ends, and its last "@"
+        for (int at = text.IndexOf("://", StringComparison.Ordinal); at >= 0; at = text.IndexOf("://", at, StringComparison.Ordinal))
+        {
+            at += 3;
+            if (at > end)
+            {
+                lastAt = -1;
+                for (end = at; end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] is not ('"' or '<' or '>'); end++)
+                    if (text[end] == '@')
+                        lastAt = end;
+            }
+            int colon = lastAt > at && text[at] != '[' ? text.IndexOf(':', at, lastAt - at) : -1;
+            if (colon < 0 || text.AsSpan(colon).StartsWith("://"))
+                continue;
+            int number = colon + 1;
+            while (char.IsAsciiDigit(text[number]))
+                number++;
+            if (number > colon + 1 && text[number] is ('/' or '?' or '#' or ',' or ';' or ')'))
+                continue;                            // a port, not a password
+            (output ??= new StringBuilder()).Append(text, copied, at - copied).Append(Mark);
+            at = copied = lastAt;
+        }
+        return output is null ? text : output.Append(text, copied, text.Length - copied).ToString();
     }
 
     private static string Hide(string text, int from, bool all) => all ? Mark : string.Concat(text.AsSpan(0, from), " ", Mark);
@@ -172,8 +220,8 @@ public static class SecretRedactor
 
     private static bool IsS(ReadOnlySpan<char> word, int at) => at >= 0 && at < word.Length && word[at] is 's' or 'S';
 
-    /// <summary>Letters mixed with digits, or a number of more than three digits.</summary>
-    private static bool LooksLikeSecret(ReadOnlySpan<char> word, int minimumLength)
+    /// <summary>Letters mixed with digits, or a number of more than three digits; not a ticket, a port or a known name such as "IPv6".</summary>
+    private static bool LooksLikeSecret(ReadOnlySpan<char> word, int minimumLength, ReadOnlySpan<char> previous)
     {
         if (word.Length < minimumLength)
             return false;
@@ -181,7 +229,11 @@ public static class SecretRedactor
         foreach (var c in word)
             if (char.IsDigit(c))
                 digits++;
-        return digits > 0 && (digits < word.Length || (digits > 3 && minimumLength == 1));
+        if (digits == 0)
+            return false;
+        if (digits == word.Length)
+            return digits > 3 && minimumLength == 1 && !IsOneOf(previous, NumberNames);
+        return !IsOneOf(word, KnownNames) && !(digits > 3 && word[^digits..].IndexOfAnyExceptInRange('0', '9') < 0 && IsOneOf(word[..^digits], TicketStarts));
     }
 
     private static bool IsOneOf(ReadOnlySpan<char> word, ReadOnlySpan<string> list)

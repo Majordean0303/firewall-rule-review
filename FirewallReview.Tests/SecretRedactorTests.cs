@@ -244,6 +244,8 @@ public class SecretRedactorTests
     [InlineData("use \"Zebra\" PSK")]
     [InlineData("\"Zebra\" PSK for site B")]
     [InlineData("Zebra: PSK of site B")]
+    [InlineData("Zebra (PSK), reset it in May")]
+    [InlineData("Zebra = PSK\nchange of May")]
     // The secret is joined to the secret word.
     [InlineData("PSK-Zebra")]
     [InlineData("password_Zebra")]
@@ -361,24 +363,33 @@ public class SecretRedactorTests
     {
         var comments = HarmlessComments();
         Assert.True(comments.Length > 900, $"{comments.Length} comments");
-        Assert.Equal(comments, (await CsvRules(comments)).Select(r => r.Get("Description")));
-        Assert.Equal(comments, (await WorkbookRules(comments)).Select(r => r.Get("Description")));
         // An escaped quote in a FortiGate comment is split by the reader itself, before any secret is looked for.
-        Assert.All(comments.Where(c => !c.Contains('"')), c => Assert.Equal(c, Forti(c)));
-        Assert.All(comments.Where(c => !c.Contains('"')), c => Assert.Equal(c, Palo(c)));
+        var plain = comments.Where(c => !c.Contains('"')).ToArray();
+        static IEnumerable<string> Changed(string import, string[] texts, IEnumerable<string> shown) =>
+            texts.Zip(shown).Where(pair => pair.First != pair.Second).Select(pair => $"{import}: {pair.First}  =>  {pair.Second}");
+        string[] changed =
+        [
+            .. Changed("CSV", comments, (await CsvRules(comments)).Select(r => r.Get("Description"))),
+            .. Changed("XLSX", comments, (await WorkbookRules(comments)).Select(r => r.Get("Description"))),
+            .. Changed("FortiGate", plain, plain.Select(Forti)),
+            .. Changed("Palo Alto", plain, plain.Select(Palo))
+        ];
+        Assert.True(changed.Length == 0, string.Join(Environment.NewLine, changed.Prepend($"{changed.Length} changed")));
     }
 
     [Fact]
     public void No_harmless_comment_beside_a_secret_keeps_the_secret_readable()
     {
+        var wrong = new List<string>();
         foreach (var secret in SecretForms())
             foreach (var text in Harmless)
                 foreach (var together in new[] { $"{text}, {secret}", $"{text}\n{secret}", $"{secret}, {text}", $"{secret}\n{text}" })
                 {
                     var shown = SecretRedactor.RedactComment(together);
-                    Assert.False(shown.Contains("zebra", StringComparison.OrdinalIgnoreCase), $"{together}  =>  {shown}");
-                    Assert.Equal(shown, SecretRedactor.RedactComment(shown));
+                    if (shown.Contains("zebra", StringComparison.OrdinalIgnoreCase) || shown != SecretRedactor.RedactComment(shown))
+                        wrong.Add($"{together}  =>  {shown}".Replace("\n", "\\n"));
                 }
+        Assert.True(wrong.Count == 0, string.Join(Environment.NewLine, wrong.Prepend($"{wrong.Count} wrong")));
     }
 
     /// <summary>The forms of <see cref="A_secret_in_a_rule_comment_is_hidden_in_every_form"/>.</summary>

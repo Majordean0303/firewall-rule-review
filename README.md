@@ -21,6 +21,7 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 > [!NOTE]
 > **What's New in v2.3.1** (25 December 2026)
 > - **Secrets in rule comments**: a password or key that follows its name, such as "password is" or "PSK is", is hidden in the app and in every report. Earlier versions could show it, so check reports you made before.
+> - **New terms for third-party parts and Microsoft .NET**: they are in every package. The ZIP replaces the single program file.
 > - **New logo**.
 >
 > **New in v2.3.0**, the same day
@@ -333,7 +334,7 @@ On Windows, **Review update** opens a confirmation step; **Download and install*
 ## Privacy and safety
 
 - The review is offline and read-only. The app never connects to a firewall and never changes the imported file.
-- Imported files and generated reports stay on your computer. The app goes online only for the update check to GitHub Releases and for an update you choose to download.
+- The app sends no imported file and no report anywhere. It goes online only for the update check to GitHub Releases and for an update you choose to download. If a program crashes, Windows itself may send Microsoft a report that can include part of what the program had open; your Windows settings decide that.
 - Pre-shared keys, SNMP communities and SNMPv3 keys, password hashes, server keys, private keys and API tokens are redacted from evidence panes, copied evidence and exports. In a rule comment they are found by their names: a secret without one, or used as a rule name, stays readable. Check reports for such secrets, internal addresses and names before sharing them outside your organisation.
 
 <a id="support"></a>

@@ -91,6 +91,7 @@ public partial class AboutViewModel : ObservableObject
             {
                 "A password or key that follows its name in a rule comment, such as \"password is\" or \"PSK is\", is hidden in the app and in every report. Earlier versions could show it.",
                 "Secrets are found by their names. A secret without such a name stays readable, so check a report before you share it.",
+                "The terms have a new section on third-party parts and Microsoft .NET, and every package carries them. The ZIP replaces the single program file.",
                 "The app has a new logo."
             }));
 

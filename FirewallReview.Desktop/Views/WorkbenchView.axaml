@@ -142,7 +142,7 @@
                 <StackPanel Spacing="8">
                     <TextBlock Text="Open a policy export or configuration to start the review" Classes="sectionTitle" TextWrapping="Wrap" TextAlignment="Center"/>
                     <TextBlock Classes="secondary" TextWrapping="Wrap" TextAlignment="Center"
-                               Text="Palo Alto PAN-OS or Fortinet FortiOS: CSV or XLSX policy export, PAN-OS brace-format capture or FortiOS configuration backup. The file is read only and never leaves this computer."/>
+                               Text="Palo Alto PAN-OS or Fortinet FortiOS: CSV or XLSX policy export, PAN-OS brace-format capture or FortiOS configuration backup. The app only reads the file and sends it nowhere."/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
                     <Button Classes="accent" Click="OpenPolicies" IsEnabled="{Binding !IsBusy}" Cursor="Hand">

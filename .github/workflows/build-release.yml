@@ -59,7 +59,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
-          foreach ($name in 'FirewallRuleReview.exe', 'FirewallRuleReview_Setup.exe', 'FirewallRuleReview-win-x64.zip', 'update_manifest.json') {
+          foreach ($name in 'FirewallRuleReview_Setup.exe', 'FirewallRuleReview-win-x64.zip', 'update_manifest.json') {
             if (-not (Test-Path -LiteralPath "dist/$name" -PathType Leaf)) { throw "Missing dist/$name." }
           }
           $manifest = Get-Content -LiteralPath dist/update_manifest.json -Raw | ConvertFrom-Json
@@ -69,7 +69,7 @@ jobs:
           if ($manifest.sha256 -ne $hash) { throw "Manifest sha256 '$($manifest.sha256)' is not that of $($setup.Name) ($hash)." }
           if ($manifest.fileSizeBytes -ne $setup.Length) { throw "Manifest size '$($manifest.fileSizeBytes)' is not that of $($setup.Name) ($($setup.Length))." }
           # The build adds the commit after a plus sign.
-          $product = ((Get-Item -LiteralPath dist/FirewallRuleReview.exe).VersionInfo.ProductVersion -split '\+')[0]
+          $product = ((Get-Item -LiteralPath dist/win-x64/FirewallRuleReview.exe).VersionInfo.ProductVersion -split '\+')[0]
           if ($product -ne $env:RELEASE_VERSION) { throw "FirewallRuleReview.exe is version '$product'." }
 
       - name: Upload the Windows files
@@ -77,7 +77,6 @@ jobs:
         with:
           name: windows-release
           path: |
-            dist/FirewallRuleReview.exe
             dist/FirewallRuleReview_Setup.exe
             dist/FirewallRuleReview-win-x64.zip
             dist/update_manifest.json

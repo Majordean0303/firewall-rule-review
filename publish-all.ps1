@@ -109,21 +109,29 @@ function Copy-Clean([string]$From, [string]$To) {
         ForEach-Object { Copy-Item $_.FullName -Destination $To -Recurse -Force }
 }
 
+# Every package carries the terms and the third-party notices.
+function Copy-Terms([string]$To) {
+    foreach ($f in @("EULA.txt", "LICENSE.md", "THIRD-PARTY-NOTICES.txt")) {
+        Copy-Item -LiteralPath (Join-Path $ScriptDir $f) -Destination $To -Force
+    }
+}
+
 if ($buildWin) {
     Write-Host "`n>>> [Windows x64]" -ForegroundColor Yellow
     $out = Publish-Rid "win-x64"
     $winDir = Join-Path $DistDir "win-x64"
     Copy-Clean $out $winDir
+    # The installer takes everything in this folder, so the installed folder gets the files too.
+    Copy-Terms $winDir
 
     $winZip = Join-Path $DistDir "$ExeBase-win-x64.zip"
     if (Test-Path $winZip) { Remove-Item -Force $winZip }
-    Compress-Archive -Path "$winDir\*" -DestinationPath $winZip -CompressionLevel Optimal
+    # A ZIP has no licence page, so the terms are also its first file.
+    $readFirst = Join-Path $DistDir "!READ-FIRST-TERMS.txt"
+    Copy-Item -LiteralPath (Join-Path $ScriptDir "EULA.txt") -Destination $readFirst -Force
+    Compress-Archive -Path $readFirst, "$winDir\*" -DestinationPath $winZip -CompressionLevel Optimal
+    Remove-Item -LiteralPath $readFirst -Force
     Add-Result "Windows x64 (.zip)" $winZip
-
-    # The single-file program is also a download of its own.
-    $winExe = Join-Path $DistDir "$ExeBase.exe"
-    Copy-Item (Join-Path $winDir "$ExeBase.exe") -Destination $winExe -Force
-    Add-Result "Windows x64 (.exe)" $winExe
 
     $iscc = Get-InnoCompiler
     if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) not found; the Windows installer and update manifest need it." }
@@ -204,6 +212,8 @@ function Publish-Unix([string]$Rid, [string]$Display, [bool]$IsMac) {
             Copy-Item (Join-Path $ProjectDir "Assets\$f") (Join-Path $stage $f) -Force
         }
     }
+    # On macOS they lie beside the app, outside its signed parts.
+    Copy-Terms $stage
     $archive = Join-Path $DistDir "$ExeBase-$Rid.tar.gz"
     if (Test-Path $archive) { Remove-Item -Force $archive }
     Compress-UnixPackage $stage $archive

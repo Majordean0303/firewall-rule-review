@@ -52,10 +52,12 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 
 Choose the package for the computer **running the review**. Each package includes everything needed to run the app; no separate runtime, Python environment or web server is required. The firewall itself is never contacted.
 
+By downloading or using Firewall Rule Review you agree to its [terms](EULA.txt).
+
 | Platform | Package from the v2.3.1 release | How to start |
 | --- | --- | --- |
 | Windows x64 | [Setup wizard](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview_Setup.exe) | Run the installer, then open **Firewall Rule Review** from Start. No administrator rights are needed. |
-| Windows x64, portable | [Single program](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview.exe) · [ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-win-x64.zip) | Run `FirewallRuleReview.exe`; extract the ZIP first if you took that. |
+| Windows x64, portable | [ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-win-x64.zip) | Extract the ZIP and run `FirewallRuleReview.exe`. |
 | macOS | [Apple Silicon](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-osx-arm64.tar.gz) · [Intel](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-osx-x64.tar.gz) | Extract the archive and move `FirewallRuleReview.app` into Applications. |
 | Linux | [x64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-linux-x64.tar.gz) · [ARM64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-linux-arm64.tar.gz) | Extract the archive and run `./install.sh`, or run `./FirewallRuleReview` in place. See [Install on Linux](#install-on-linux). |
 

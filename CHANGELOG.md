@@ -6,6 +6,8 @@ Changes for Firewall Rule Review are tracked independently from the other networ
 
 ## [2.3.1] - 2026-12-25
 
+Installing this update means you agree to the new terms: https://github.com/LazyAutomatar/Firewall-Rule-Review/blob/main/EULA.txt
+
 If a rule comment in your files holds a password or key, check reports you made with an earlier version: they can show it.
 
 ### Fixed
@@ -18,6 +20,8 @@ If a rule comment in your files holds a password or key, check reports you made 
 - A comment such as "Password is required" can lose a harmless word.
 
 ### Changed
+- The single program file (`FirewallRuleReview.exe` on its own) is no longer offered for download. The ZIP replaces it.
+- The terms have a new section on third-party parts and Microsoft .NET. Every package carries the terms and the third-party notices.
 - The app has a new logo.
 
 ## [2.3.0] - 2026-12-25

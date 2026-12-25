@@ -79,7 +79,7 @@ public sealed class UpdateService : IUpdateService
             return plusIdx >= 0 ? info[..plusIdx] : info;
         }
         var ver = asm.GetName().Version;
-        return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "2.2.0";
+        return ver is not null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "2.3.0";
     }
 
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(string? customManifestUrlOrPath = null, CancellationToken cancellationToken = default)

@@ -1,0 +1,86 @@
+name: Build release files
+
+# Started by hand. It builds and uploads the Windows files only: no release, no tag, no secret.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build (X.Y.Z), as written in the project file'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows files and update manifest
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check the version
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:RELEASE_VERSION -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid version '$env:RELEASE_VERSION'. Expected X.Y.Z." }
+          [xml]$project = Get-Content FirewallReview.Desktop/FirewallReview.Desktop.csproj -Raw
+          $built = ([string]$project.Project.PropertyGroup.Version).Trim()
+          if ($built -ne $env:RELEASE_VERSION) { throw "The project file says $built, not $env:RELEASE_VERSION." }
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run all tests
+        shell: pwsh
+        run: dotnet test FirewallRuleReview.sln -c Release
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup installation failed." }
+          }
+
+      - name: Build the Windows files
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: ./publish-all.ps1 -Target win -Version $env:RELEASE_VERSION -SkipTests
+
+      - name: Check the files against the manifest
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          foreach ($name in 'FirewallRuleReview.exe', 'FirewallRuleReview_Setup.exe', 'FirewallRuleReview-win-x64.zip', 'update_manifest.json') {
+            if (-not (Test-Path -LiteralPath "dist/$name" -PathType Leaf)) { throw "Missing dist/$name." }
+          }
+          $manifest = Get-Content -LiteralPath dist/update_manifest.json -Raw | ConvertFrom-Json
+          if ($manifest.version -ne $env:RELEASE_VERSION) { throw "Manifest version '$($manifest.version)' is not '$env:RELEASE_VERSION'." }
+          $setup = Get-Item -LiteralPath "dist/$($manifest.assetName)"
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($manifest.sha256 -ne $hash) { throw "Manifest sha256 '$($manifest.sha256)' is not that of $($setup.Name) ($hash)." }
+          if ($manifest.fileSizeBytes -ne $setup.Length) { throw "Manifest size '$($manifest.fileSizeBytes)' is not that of $($setup.Name) ($($setup.Length))." }
+          # The build adds the commit after a plus sign.
+          $product = ((Get-Item -LiteralPath dist/FirewallRuleReview.exe).VersionInfo.ProductVersion -split '\+')[0]
+          if ($product -ne $env:RELEASE_VERSION) { throw "FirewallRuleReview.exe is version '$product'." }
+
+      - name: Upload the Windows files
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            dist/FirewallRuleReview.exe
+            dist/FirewallRuleReview_Setup.exe
+            dist/FirewallRuleReview-win-x64.zip
+            dist/update_manifest.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error

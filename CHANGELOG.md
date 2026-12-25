@@ -4,6 +4,38 @@ Changes for Firewall Rule Review are tracked independently from the other networ
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-25
+
+The same file can give different results than in 2.2.0. Where 2.2.0 passed a check without proof, or missed an open rule, 2.3.0 says so, and scores and grades can be lower.
+
+### Results that change
+- The zero-hit reverse-direction, zero-hit and missing-counter alerts no longer pass when a missing hit counter or an unknown field could hide a match, or when no rule is active. They show **Needs evidence**.
+- The administrative, database and cleartext service alerts, and the controls that read the same services, show **Needs evidence** when a permit rule allows every service, has no known service or application, or names something that may be a port range with such a port. The rule itself carries a note saying why.
+- Port ranges are read by protocol, so a range that contains an administrative, database or cleartext port is flagged. Digits of other scripts and full-width digits are read as plain digits.
+- A service for every TCP or UDP port, such as `tcp/1-65535` or `ALL_TCP`, counts as a broad service like `any`. This changes alerts, control NET-02, rule views, findings, risk and score. On Palo Alto a named application still limits such a service.
+- FortiGate: an administrator whose first trusted host is every address is reported as unrestricted.
+- FortiGate: a disabled DoS policy no longer counts as flood protection.
+- FortiGate: an empty value written as `''` counts as empty, and an SSL profile alone counts as no inspection. Policies with only profiles that the check does not judge are listed for a manual check.
+- FortiGate: FSSO groups, reputation conditions and negated IPv6 addresses of a policy are read, which changes what counts as open to any user or address and what shadows what.
+
+### FortiGate captures
+- Output captured with paging on is read, and the notice says that the pager prompts were removed. The Evidence guide and the collection commands now turn paging off first.
+- A quoted value that is never closed no longer swallows the policies after it.
+- Lines that cannot be read, cut sections, entries outside a section and incomplete policies are named. A setting that could not be read counts as unknown, not as its default.
+- When a policy has a line that cannot be read, the shadowing and documentation alerts show **Needs evidence** and name the rule.
+- The same policies captured twice are read once. Captures that differ are listed separately and are not compared with each other for shadowing.
+
+### Added
+- A menu button in the title bar opens and closes the side menu.
+- On Linux, `./install.sh` installs for your own user without root. `./install.sh --system`, or running it with `sudo`, installs under `/opt` as before. An update works while the app is open, and uninstalling leaves your settings and logs.
+
+### Fixed
+- The Linux and macOS archives keep the program and the scripts executable.
+- Suggested report file names no longer contain characters that Windows, macOS or Linux refuse.
+- The app asks for hit counters only when an active rule lacks one.
+- macOS shows the right version number.
+- In a window smaller than the page layout, the menu and the top left of the page stay in view instead of being cut off on both sides.
+
 ## [2.2.0] - 2026-12-15
 
 ### Changed

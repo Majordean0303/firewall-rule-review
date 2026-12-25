@@ -527,7 +527,6 @@ public static class FortiConfigParser
         var captures = new List<Capture>();
         int repeated = 0;
         var otherProfiles = new List<string>();
-        var hiddenComments = new List<string>();
         void Collect(IEnumerable<Node> entries, string vdom, bool named)
         {
             var capture = new Capture(vdom, named);
@@ -588,19 +587,6 @@ public static class FortiConfigParser
                 return members.Count > 0 ? string.Join(", ", members) : "unknown";
             }
             string Negated(params string[] keys) => keys.Any(k => policy.Get(k, "disable") == "enable") ? "yes" : keys.Any(k => policy.OrDefault(k, "disable") == "unknown") ? "unknown" : "no";
-            // One comment that takes too long must not stop the import, nor be shown with a secret in it.
-            string Comment()
-            {
-                try
-                {
-                    return SecretRedactor.Redact(policy.OrDefault("comments", ""));
-                }
-                catch (RegexMatchTimeoutException)
-                {
-                    hiddenComments.Add(policy.Name);
-                    return "[REDACTED]";
-                }
-            }
             rules.Add(new(rules.Count + 1, new(StringComparer.OrdinalIgnoreCase)
             {
                 ["Policy"] = policy.Name,
@@ -627,7 +613,7 @@ public static class FortiConfigParser
                 ["Security Profiles"] = inspection,
                 ["Log"] = policy.Get("logtraffic") == "disable" ? "disabled" : policy.Get("logtraffic"),
                 ["Hit Count"] = "unknown",
-                ["Description"] = Comment()
+                ["Description"] = SecretRedactor.RedactComment(policy.OrDefault("comments", ""))
             }));
         }
         void Visit(Node node, string vdom, bool named)
@@ -761,8 +747,6 @@ public static class FortiConfigParser
                 token.ThrowIfCancellationRequested();
                 AddRule(policy, capture.Label);
             }
-        if (hiddenComments.Count > 0)
-            warnings.Add($"The comment of {hiddenComments.Count} polic{(hiddenComments.Count == 1 ? "y" : "ies")} ({Some(hiddenComments)}) could not be searched for secrets in time and is hidden.");
         if (otherProfiles.Count > 0)
             warnings.Add($"Policies with only security profiles that the inspection check does not judge ({string.Join(", ", OtherProfileKeys.Where(k => captures.Any(c => c.Entries.Any(e => e.Has(k)))))}) need a manual check of their inspection: {otherProfiles.Count} ({Some(otherProfiles)}).");
         if (rules.Count == 0)

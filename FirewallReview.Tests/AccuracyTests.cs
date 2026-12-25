@@ -138,7 +138,7 @@ public class AccuracyTests
     public async Task Secrets_in_imported_fields_are_redacted()
     {
         var input = await ReadCsv(PaloHeader + ",Description\nr1,trust,192.0.2.1,untrust,198.51.100.1,ssl,tcp-443,any,allow,Configured,fwd,Configured,5,Yes,\"vpn psk=Sup3rSecret owner ops\"");
-        Assert.Equal("vpn psk=[REDACTED] owner ops", input.Rules[0].Get("Description"));
+        Assert.Equal("vpn psk [REDACTED]", input.Rules[0].Get("Description"));
     }
 
     [Fact]

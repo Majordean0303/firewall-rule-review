@@ -51,3 +51,59 @@ INDIRECT, OR CONSEQUENTIAL DAMAGES WHATSOEVER (INCLUDING, WITHOUT LIMITATION,
 DAMAGES FOR LOSS OF BUSINESS PROFITS, BUSINESS INTERRUPTION, LOSS OF DATA, OR 
 ANY OTHER PECUNIARY LOSS) ARISING OUT OF THE USE OF OR INABILITY TO USE THE 
 SOFTWARE, EVEN IF LICENSOR HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+6. THIRD-PARTY PARTS AND MICROSOFT .NET
+
+Third-party and open-source parts. Firewall Rule Review contains parts made by
+others. Each stays under its own licence, shown in THIRD-PARTY-NOTICES.txt.
+Nothing in the terms of Firewall Rule Review, including the ban on reverse
+engineering, limits a right that such a licence gives you in that part.
+
+Microsoft files. A Windows version with Microsoft .NET built in also contains
+files that Microsoft supplies under its own terms ("Microsoft files").
+THIRD-PARTY-NOTICES.txt names them. The points below apply to them, even where
+a general .NET notice mentions the MIT licence. They are licensed to you, not
+sold. By accepting these terms, or by installing, using or passing on this
+Windows version, you agree to these points, for yourself and for any
+organisation you do it for:
+
+1. Use. You may use the Microsoft files only as part of Firewall Rule Review,
+   and only lawfully. Microsoft keeps all other rights.
+2. No taking apart. You may not reverse engineer, decompile or disassemble the
+   Microsoft files, try to get at their source code in another way, or work
+   around technical limits in them, except where the law or the licence of an
+   open-source part inside them gives you that right.
+3. Notices. You may not remove, hide or change a notice of Microsoft or its
+   suppliers.
+4. Passing on. You may not share, publish, sell, rent, lend or transfer the
+   Microsoft files by themselves. You may pass them on only inside a complete,
+   unchanged copy of Firewall Rule Review, where its terms allow that, together
+   with these terms, and only to people who agree to them. An organisation may
+   repackage Firewall Rule Review to install it on its own computers, as long
+   as the Microsoft files, the notices and these terms stay unchanged.
+5. Export. You must follow the export laws that apply to the Microsoft files,
+   including their rules on countries, users and uses.
+6. Data. Microsoft's terms say that its files may collect information and send
+   it to Microsoft. The case we know of is a crash: Windows may then send
+   Microsoft a report, which can include part of what the app had in memory,
+   such as content of a file you opened. Your Windows settings, or your
+   administrator's, decide what is sent. Microsoft's privacy statement:
+   https://go.microsoft.com/fwlink/?LinkID=824704
+7. No promises from Microsoft. The Microsoft files come "as is", and you bear
+   the risk of using them. Microsoft gives no express warranty, guarantee or
+   condition and, as far as your law allows, excludes the implied warranties of
+   merchantability, fitness for a particular purpose and non-infringement.
+   Microsoft does not have to give support.
+8. Limit on what Microsoft pays. From Microsoft and its suppliers you can
+   recover only direct damages, up to US$5.00, and no other damages, including
+   consequential, lost profits, special, indirect or incidental damages. This
+   covers everything related to the Microsoft files, their use in Firewall Rule
+   Review, and related services and content, on any legal ground (contract,
+   warranty, strict liability, negligence or other tort), even if Microsoft
+   knew that such damage was possible. Microsoft and its suppliers may rely on
+   points 7 and 8.
+9. Your rights by law stay. These points apply only as far as the law where you
+   live allows, and take away no consumer right that the law protects.
+
+If this section and the rest of the terms disagree about these parts, this
+section counts.

@@ -4,6 +4,28 @@ Changes for Firewall Rule Review are tracked independently from the other networ
 
 ## [Unreleased]
 
+## [2.3.1] - 2026-12-25
+
+Installing this update means you agree to the new terms: https://github.com/LazyAutomatar/Firewall-Rule-Review/blob/main/EULA.txt
+
+If a rule comment in your files holds a password or key, check reports you made with an earlier version: they can show it.
+
+### Fixed
+- A password or key that follows its name in a rule comment is hidden in the app, in copied evidence and in every report. Earlier versions left some forms readable, such as `password is …`, `PSK is …`, and in CSV imports also `key=…` and `pre-shared key: …`.
+- A column of a CSV or XLSX list that is named after a secret, such as Password, Token or SNMP Community, is hidden too.
+- Names of secrets in German, French, Spanish, Portuguese, Dutch and Italian, and logins inside links such as `https://name:password@host`, are recognised too.
+- A text that takes too long to search for secrets is hidden instead of stopping the review.
+
+### Good to know
+- Secrets are found by their names. A secret without such a name, a plain word right before the name, and a secret used as a rule name stay readable, so check a report before you share it.
+- A harmless comment that uses a word such as "key", "token" or "password" can lose the words after it, such as "SSH keys only, no passwords", or be hidden completely, such as "VPN to FW-BRANCH01 (PSK)". A harmless column such as "Key Contact" can be hidden too.
+- A secret that is named only "PIN" or "login" is not recognised yet.
+
+### Changed
+- The single program file (`FirewallRuleReview.exe` on its own) is no longer offered for download. The ZIP replaces it.
+- The terms have a new section on third-party parts and Microsoft .NET. Every package carries the terms and the third-party notices.
+- The app has a new logo.
+
 ## [2.3.0] - 2026-12-25
 
 The same file can give different results than in 2.2.0. Where 2.2.0 passed a check without proof, or missed an open rule, 2.3.0 says so, and scores and grades can be lower.

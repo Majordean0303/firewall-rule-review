@@ -2,7 +2,7 @@
 
 # Firewall Rule Review
 
-[![Release Version](https://img.shields.io/badge/version-2.3.0-blue.svg)](CHANGELOG.md)
+[![Release Version](https://img.shields.io/badge/version-2.3.1-blue.svg)](CHANGELOG.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20|%20macOS%20|%20Linux-lightgrey.svg)](#downloads)
 [![Vendors](https://img.shields.io/badge/vendors-Palo%20Alto%20|%20Fortinet-red.svg)](#what-to-capture)
 [![License](https://img.shields.io/badge/license-Freeware%20EULA-green.svg)](EULA.txt)
@@ -16,10 +16,15 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 
 ![Policy review in dark mode with the rule list, risk markers and the selected rule's captured fields](assets/screenshots/policy-review-dark.png)
 
-*Rules in v2.3.0 with the bundled eight-rule synthetic Palo Alto sample. The strip shows the review score and risk counts; the inspector on the right shows the findings and captured fields for the selected rule.*
+*Rules in v2.3.1 with the bundled eight-rule synthetic Palo Alto sample. The strip shows the review score and risk counts; the inspector on the right shows the findings and captured fields for the selected rule.*
 
 > [!NOTE]
-> **What's New in v2.3.0** (25 December 2026)
+> **What's New in v2.3.1** (25 December 2026)
+> - **Secrets in rule comments**: a password or key that follows its name, such as "password is" or "PSK is", is hidden in the app and in every report. Earlier versions could show it, so check reports you made before.
+> - **New terms for third-party parts and Microsoft .NET**: they are in every package. The ZIP replaces the single program file.
+> - **New logo**.
+>
+> **New in v2.3.0**, the same day
 > - **No pass without proof**: the service alerts and the usage alerts show **Needs evidence** when the file cannot answer them, and port ranges and services for every TCP or UDP port are counted. The same file can score lower than in 2.2.0.
 > - **FortiGate captures**: paged output, quotes that are never closed and repeated captures are handled, and lines that cannot be read are named.
 > - **FortiGate settings**: an administrator open to every address, a disabled DoS policy or an SSL profile alone no longer counts as protection.
@@ -48,12 +53,14 @@ Review a Palo Alto Networks or Fortinet firewall rulebase from an exported file,
 
 Choose the package for the computer **running the review**. Each package includes everything needed to run the app; no separate runtime, Python environment or web server is required. The firewall itself is never contacted.
 
-| Platform | Package from the v2.3.0 release | How to start |
+By downloading or using Firewall Rule Review you agree to its [terms](EULA.txt).
+
+| Platform | Package from the v2.3.1 release | How to start |
 | --- | --- | --- |
-| Windows x64 | [Setup wizard](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview_Setup.exe) | Run the installer, then open **Firewall Rule Review** from Start. No administrator rights are needed. |
-| Windows x64, portable | [Single program](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview.exe) · [ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-win-x64.zip) | Run `FirewallRuleReview.exe`; extract the ZIP first if you took that. |
-| macOS | [Apple Silicon](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-osx-arm64.tar.gz) · [Intel](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-osx-x64.tar.gz) | Extract the archive and move `FirewallRuleReview.app` into Applications. |
-| Linux | [x64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-linux-x64.tar.gz) · [ARM64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.0/FirewallRuleReview-linux-arm64.tar.gz) | Extract the archive and run `./install.sh`, or run `./FirewallRuleReview` in place. See [Install on Linux](#install-on-linux). |
+| Windows x64 | [Setup wizard](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview_Setup.exe) | Run the installer, then open **Firewall Rule Review** from Start. No administrator rights are needed. |
+| Windows x64, portable | [ZIP](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-win-x64.zip) | Extract the ZIP and run `FirewallRuleReview.exe`. |
+| macOS | [Apple Silicon](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-osx-arm64.tar.gz) · [Intel](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-osx-x64.tar.gz) | Extract the archive and move `FirewallRuleReview.app` into Applications. |
+| Linux | [x64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-linux-x64.tar.gz) · [ARM64](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases/download/v2.3.1/FirewallRuleReview-linux-arm64.tar.gz) | Extract the archive and run `./install.sh`, or run `./FirewallRuleReview` in place. See [Install on Linux](#install-on-linux). |
 
 [All release packages and checksums](https://github.com/LazyAutomatar/Firewall-Rule-Review/releases)
 
@@ -328,7 +335,7 @@ On Windows, **Review update** opens a confirmation step; **Download and install*
 
 - The review is offline and read-only. The app never connects to a firewall and never changes the imported file.
 - Imported files and generated reports stay on your computer. The app goes online only for the update check to GitHub Releases and for an update you choose to download.
-- Pre-shared keys, SNMP communities and SNMPv3 keys, password hashes, server keys, private keys and API tokens are redacted from evidence panes, copied evidence and exports. Review reports for internal addresses and names before sharing them outside your organisation.
+- Pre-shared keys, SNMP communities and SNMPv3 keys, password hashes, server keys, private keys and API tokens are redacted from evidence panes, copied evidence and exports. In a rule comment they are found by their names: a secret without one, or used as a rule name, stays readable. Check reports for such secrets, internal addresses and names before sharing them outside your organisation.
 
 <a id="support"></a>
 
